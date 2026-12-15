@@ -1,7 +1,7 @@
 {
-  "description": "A chess game where the user plays against Miku, his AI companion, with a full board, legal moves and saved game state.",
+  "description": "RPG sombrio de xadrez à luz de velas: cada peça é uma carta com poder próprio, mapa point-and-click com rotas alternativas, loja do Mercador Estranho e a Miku, a Rainha Sombria, esperando do outro lado da mesa.",
   "entry": "client/dist/index.html",
-  "name": "Xadrez com a Miku",
+  "name": "Chess of Baldurs",
   "platformVersion": 33,
   "runtime": "typescript",
   "slug": "xadrez-com-a-miku"

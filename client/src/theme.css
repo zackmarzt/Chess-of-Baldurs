@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Cinzel:wght@500;700;900&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IM+Fell+English+SC&family=Spectral:ital,wght@0,400;0,600;0,700;1,400&family=Special+Elite&display=swap');
 @import "tailwindcss";
 @import "tailwindcss-safe-area";
 
@@ -17,21 +17,24 @@
   --text-2xl--line-height: 32px;
   --text-3xl: 30px;
   --text-3xl--line-height: 36px;
-  --font-display: "Chakra Petch", system-ui, sans-serif;
-  --font-fantasy: "Cinzel", "Times New Roman", serif;
+  --font-display: "IM Fell English SC", Georgia, serif;
+  --font-fantasy: "IM Fell English SC", Georgia, serif;
+  --font-typewriter: "Special Elite", "Courier New", monospace;
 }
 
+/* A cabana da Rainha Sombria: madeira escura, vela âmbar e verde-fósforo.
+   O jogo é sempre noturno, independente do tema do aparelho. */
 :root {
-  color-scheme: light dark;
-  --bg: #ece5fa;
-  --surface: #ffffff;
-  --surface-2: #f4efff;
-  --text: #241743;
-  --dim: #6f6395;
-  --border: #d8cdf2;
-  --accent: #e11d48;
+  color-scheme: dark;
+  --bg: #070503;
+  --surface: #171008;
+  --surface-2: #211709;
+  --text: #ecdfc2;
+  --dim: #b7a37e;
+  --border: #453218;
+  --accent: #b91c2e;
   --on-accent: #ffffff;
-  --cyan: #0891b2;
+  --cyan: #57e6a3;
   --radius: 14px;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-2);
@@ -40,26 +43,13 @@
   --space-accent: var(--accent);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #17102a;
-    --surface: #221840;
-    --surface-2: #2b1f52;
-    --text: #ede9fb;
-    --dim: #a99fd1;
-    --border: #3d2c6e;
-    --accent: #ff3355;
-    --on-accent: #ffffff;
-    --cyan: #22d3ee;
-  }
-}
-
 @layer base {
   button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
     min-height: 2rem;
   }
   body {
     background: var(--bg);
+    font-family: "Spectral", Georgia, serif;
   }
 }
 
@@ -67,7 +57,7 @@
    A largura mora no wrapper (a coluna tem largura definida); o tabuleiro em
    si usa container-type, que não pode depender do próprio conteúdo. */
 .board-wrap {
-  width: min(100%, 600px, 56dvh);
+  width: min(100%, 620px, 64svh);
 }
 .board-size {
   width: 100%;
@@ -76,7 +66,7 @@
 }
 @media (min-width: 1024px) {
   .board-wrap {
-    width: min(100%, 660px, 82dvh);
+    width: min(100%, 660px, 82svh);
   }
 }
 
@@ -87,13 +77,13 @@
   -webkit-user-select: none;
 }
 .piece-white {
-  color: #fdfbff;
-  -webkit-text-stroke: 0.028em #2e1c57;
-  text-shadow: 0 0.03em 0.05em rgba(23, 10, 51, 0.55);
+  color: #fdf6e0;
+  -webkit-text-stroke: 0.028em #2a1c0d;
+  text-shadow: 0 0.03em 0.05em rgba(0, 0, 0, 0.55);
 }
 .piece-black {
-  color: #1b1033;
-  -webkit-text-stroke: 0.02em rgba(237, 233, 251, 0.45);
+  color: #14100a;
+  -webkit-text-stroke: 0.02em rgba(236, 223, 194, 0.45);
   text-shadow: 0 0.03em 0.05em rgba(0, 0, 0, 0.45);
 }
 
@@ -106,4 +96,76 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .thinking-dot { animation: none; }
+}
+
+/* Tela de batalha fixa: o tabuleiro é o maior quadrado que cabe no
+   espaço que sobra entre o topo e o painel de baixo — sem rolagem da
+   página e sem nada empurrando nada durante a partida. */
+.battle-board-zone {
+  container-type: size;
+}
+/* A largura mora no wrapper (container das unidades cqw da perspectiva);
+   o tabuleiro em si preenche o wrapper. */
+.battle-board-wrap {
+  width: min(100cqw, 100cqh, 620px);
+}
+.battle-board {
+  width: 100%;
+  aspect-ratio: 1;
+  container-type: inline-size;
+}
+
+/* Nó alcançável no mapa pulsa em verde-fósforo pra chamar o clique. */
+@keyframes node-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(87, 230, 163, 0.55); }
+  50% { box-shadow: 0 0 0 7px rgba(87, 230, 163, 0); }
+}
+.node-reachable {
+  animation: node-pulse 1.8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .node-reachable { animation: none; }
+}
+
+/* Carta de pergaminho: textura de papel gasto sobre o degradê da raridade
+   (as cores vêm inline, por raridade; a textura mora aqui). */
+.parchment {
+  background-image:
+    radial-gradient(ellipse 90% 60% at 50% 0%, rgba(255, 244, 214, 0.35), transparent 60%),
+    radial-gradient(ellipse 70% 50% at 85% 100%, rgba(90, 55, 20, 0.28), transparent 65%),
+    repeating-linear-gradient(0deg, rgba(90, 55, 20, 0.045) 0 2px, transparent 2px 5px),
+    linear-gradient(165deg, var(--parch-1, #d29a58), var(--parch-2, #b57a3e));
+  box-shadow:
+    inset 0 0 0 1px rgba(58, 38, 18, 0.35),
+    inset 0 0 22px rgba(90, 55, 20, 0.35),
+    0 6px 16px rgba(0, 0, 0, 0.55);
+}
+
+/* Luz de vela tremulando sobre a mesa (batalha, história, abertura). */
+.candle-flicker {
+  background: radial-gradient(ellipse 75% 58% at 50% 40%, rgba(255, 176, 66, 0.22), transparent 70%);
+  animation: candle-flicker 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes candle-flicker {
+  0%, 100% { opacity: 0.75; transform: scale(1); }
+  28% { opacity: 1; transform: scale(1.03); }
+  52% { opacity: 0.58; transform: scale(0.99); }
+  74% { opacity: 0.92; transform: scale(1.015); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .candle-flicker { animation: none; opacity: 0.8; }
+}
+
+/* Vinheta + grão de filme sobre o jogo inteiro, sem bloquear toque. */
+.atmosphere {
+  background: radial-gradient(ellipse 125% 95% at 50% 42%, transparent 52%, rgba(0, 0, 0, 0.6) 100%);
+  pointer-events: none;
+}
+.atmosphere::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.055;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }

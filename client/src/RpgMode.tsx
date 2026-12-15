@@ -1,8 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { OneScreen } from "@hatch/space-sdk/client";
 import { api } from "./api";
-import mikuImg from "./assets/miku.webp";
+import mikuQueenImg from "./assets/miku-rainha-sombria.webp";
+import mesaImg from "./assets/mesa-cabana.webp";
 import arenaImg from "./assets/campo-batalha.webp";
 import guardiaoImg from "./assets/guardiao-violeta.webp";
 import rainhaImg from "./assets/rainha-carmesim.webp";
@@ -35,6 +44,7 @@ import {
   type Position,
 } from "./chess";
 import {
+  BATTLE_TAUNTS,
   CHAPTERS,
   CLASS_NAME,
   DEFAULT_PROGRESS,
@@ -56,6 +66,7 @@ import {
   fieldSlots,
   levelFromXp,
   nodeById,
+  nodeDialogue,
   priceOf,
   setById,
   skillById,
@@ -88,11 +99,26 @@ const PORTRAIT: Record<number, string> = {
   [KING]: retratoRei,
 };
 
+/**
+ * Foco vertical de cada retrato nas miniaturas quadradas (token no
+ * tabuleiro, chips): a janela quadrada mostra só parte da arte vertical,
+ * então o foco desce até o rosto em vez de cortar o queixo. Nas cartas
+ * grandes o retrato é 4:5 ancorado no topo — cabeça inteira, sempre.
+ */
+const PORTRAIT_FOCUS: Record<number, string> = {
+  [PAWN]: "50% 18%",
+  [KNIGHT]: "50% 16%",
+  [BISHOP]: "50% 28%",
+  [ROOK]: "50% 6%",
+  [QUEEN]: "50% 10%",
+  [KING]: "50% 16%",
+};
+
 const BOSS_IMG: Record<Chapter["bossImage"], string> = {
   guardiao: guardiaoImg,
   rainha: rainhaImg,
   arena: arenaImg,
-  miku: mikuImg,
+  miku: mikuQueenImg,
 };
 
 const NODE_ICON: Record<MapNode["kind"], string> = {
@@ -106,15 +132,29 @@ const NODE_ICON: Record<MapNode["kind"], string> = {
   descanso: "🔥",
 };
 
-// Paleta sombria do modo RPG (o clássico mantém o roxo neon).
-const INK = "#0b0910";
-const PANEL = "#171221";
-const PANEL2 = "#201830";
-const BONE = "#ece2cf";
-const DIM = "#a99bc0";
-const GOLD = "#c9a227";
-const BLOOD = "#c81e3a";
-const LINE = "#3a2b4d";
+// Paleta da cabana da Rainha Sombria: madeira escura, vela âmbar,
+// verde-fósforo e cartas de pergaminho (referência visual: Inscryption).
+const INK = "#070503";
+const PANEL = "#171008";
+const PANEL2 = "#211709";
+const BONE = "#ecdfc2";
+const DIM = "#b7a37e";
+const GOLD = "#d9a441";
+const BLOOD = "#b91c2e";
+const LINE = "#453218";
+const GLOW = "#57e6a3";
+const INK_TEXT = "#2b1a0b";
+const INK_DIM = "#6f5133";
+const CABIN_BG =
+  "radial-gradient(ellipse 90% 42% at 50% -6%, rgba(217,164,65,0.16), transparent 70%), radial-gradient(ellipse 70% 50% at 110% 110%, rgba(47,107,74,0.14), transparent 70%)";
+
+/** Pergaminho de cada raridade: lendário é a carta dourada da mesa. */
+const PARCHMENT: Record<Rarity, [string, string]> = {
+  comum: ["#d29a58", "#b57a3e"],
+  raro: ["#dcb26a", "#bd8c40"],
+  epico: ["#d8a86a", "#9c6472"],
+  lendario: ["#f0c75e", "#d99a2b"],
+};
 
 interface RewardSummary {
   xp: number;
@@ -379,7 +419,14 @@ export function RpgMode() {
   const [thinking, setThinking] = useState(false);
   const [message, setMessage] = useState("");
   const [confirmFlee, setConfirmFlee] = useState(false);
+  const [battleTab, setBattleTab] = useState<"skills" | "cronica" | "ficha">("skills");
+  const [dialogue, setDialogue] = useState<{ nodeId: string; step: number }>({
+    nodeId: "",
+    step: 0,
+  });
   const [confirmReset, setConfirmReset] = useState(false);
+  const [sellConfirmId, setSellConfirmId] = useState<string | null>(null);
+  const [armyFilter, setArmyFilter] = useState<string | null>(null);
   const [tilt, setTilt] = useState(() => {
     const saved = Number(localStorage.getItem("xadrez-rpg-camera"));
     return [0, 20, 38].includes(saved) ? saved : 20;
@@ -393,6 +440,7 @@ export function RpgMode() {
   const thinkingRef = useRef(false);
   const initializedRef = useRef(false);
   const mapScrollRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
   const travelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const saved = useQuery({
@@ -440,8 +488,11 @@ export function RpgMode() {
   const nodeUnlocked = useCallback(
     (node: MapNode) =>
       progress.map.cleared.includes(node.id) ||
-      !node.requires ||
-      progress.map.cleared.includes(node.requires),
+      (!node.requires && !node.requiresAny) ||
+      (node.requires !== undefined &&
+        progress.map.cleared.includes(node.requires)) ||
+      (node.requiresAny?.some((id) => progress.map.cleared.includes(id)) ??
+        false),
     [progress.map.cleared],
   );
 
@@ -478,10 +529,14 @@ export function RpgMode() {
     }
     if (!nodeUnlocked(node)) {
       setPanelNodeId(node.id);
-      const req = node.requires ? nodeById(node.requires) : null;
+      const reqs = node.requiresAny
+        ? node.requiresAny.map((id) => `"${nodeById(id).title}"`).join(" ou ")
+        : node.requires
+          ? `"${nodeById(node.requires).title}"`
+          : null;
       setMessage(
-        req
-          ? `Caminho bloqueado: vença "${req.title}" primeiro pra abrir essa estrada.`
+        reqs
+          ? `Caminho bloqueado: vença ${reqs} primeiro pra abrir essa estrada.`
           : "Caminho bloqueado.",
       );
       return;
@@ -692,19 +747,86 @@ export function RpgMode() {
 
   // ---------- Formação do exército (deployment) ----------
 
+  /**
+   * Melhor formação automática dentro do orçamento/vagas/Lei das Duas
+   * Coroas. A tela de formação já abre montada com ela — o Zack ajusta
+   * se quiser, ou começa a batalha direto, sem montar peça por peça.
+   */
+  const autoPlacedFor = useCallback((p: RpgProgress): Record<number, string> => {
+    const maxBudget = fieldBudget(levelFromXp(p.xp), p.completed.length);
+    const maxSlots = fieldSlots(p.completed.length);
+    const king = p.army.find((c) => c.type === KING);
+    if (!king) return {};
+    const companions = p.army.filter((c) => c.type !== KING);
+    // Busca a melhor combinação válida (orçamento, vagas, Lei das Duas
+    // Coroas, rei + 3 no mínimo): uma dama pesada não pode travar a
+    // formação acima do orçamento nem deixar o exército curto demais.
+    interface SquadState {
+      count: number;
+      cost: number;
+      queens: number;
+      score: number;
+      ids: string[];
+    }
+    let states = new Map<string, SquadState>([
+      ["0|0|0", { count: 0, cost: 0, queens: 0, score: 0, ids: [] }],
+    ]);
+    for (const c of companions) {
+      const cCost = FIELD_COST[c.type] ?? 0;
+      const next = new Map(states);
+      for (const st of states.values()) {
+        const count = st.count + 1;
+        const cost = st.cost + cCost;
+        const queens = st.queens + (c.type === QUEEN ? 1 : 0);
+        if (count + 1 > maxSlots || cost > maxBudget || queens > MAX_QUEENS) continue;
+        const score = st.score + cCost * 100 + (c.type === QUEEN ? 15 : 0) + c.level;
+        const key = `${count}|${cost}|${queens}`;
+        const prev = next.get(key);
+        if (!prev || score > prev.score) {
+          next.set(key, { count, cost, queens, score, ids: [...st.ids, c.id] });
+        }
+      }
+      states = next;
+    }
+    let best: SquadState | null = null;
+    for (const st of states.values()) {
+      if (st.count < 3) continue;
+      if (!best || st.score > best.score) best = st;
+    }
+    const chosenIds = best
+      ? best.ids
+      : [...companions]
+          .sort((a, b) => (FIELD_COST[a.type] ?? 0) - (FIELD_COST[b.type] ?? 0))
+          .slice(0, 3)
+          .map((c) => c.id);
+    const squad = [
+      king,
+      ...chosenIds
+        .map((id) => companions.find((c) => c.id === id))
+        .filter((c): c is Character => c !== undefined),
+    ];
+    const ordered = [...squad].sort((a, b) => priority(a.type) - priority(b.type));
+    const squares = formationSquares(ordered.map((c) => c.type), 1);
+    const placed: Record<number, string> = {};
+    ordered.forEach((c, i) => {
+      const sq = squares[i];
+      if (sq !== undefined) placed[sq] = c.id;
+    });
+    return placed;
+  }, []);
+
   const openDeploy = useCallback((node: MapNode) => {
     const p = progressRef.current;
-    const king = p.army.find((c) => c.type === KING);
     setDeploy({
       nodeId: node.id,
-      placed: king ? { 60: king.id } : {},
+      placed: autoPlacedFor(p),
       buff: "mana",
     });
     setDeployPick(null);
     setMessage("");
     setStory(null);
     setView("deploy");
-  }, []);
+  }, [autoPlacedFor]);
 
   const deployChars = useMemo(() => {
     if (!deploy) return [];
@@ -718,42 +840,7 @@ export function RpgMode() {
 
   const autoFormation = () => {
     if (!deploy) return;
-    const p = progressRef.current;
-    const lvl = levelFromXp(p.xp);
-    const maxBudget = fieldBudget(lvl, p.completed.length);
-    const maxSlots = fieldSlots(p.completed.length);
-    const king = p.army.find((c) => c.type === KING);
-    if (!king) return;
-    const sorted = [...p.army]
-      .filter((c) => c.type !== KING)
-      .sort((a, b) => (FIELD_COST[b.type] ?? 0) - (FIELD_COST[a.type] ?? 0) || b.level - a.level);
-    const squad: Character[] = [king];
-    let cost = 0;
-    let queens = 0;
-    for (const c of sorted) {
-      const cCost = FIELD_COST[c.type] ?? 0;
-      if (squad.length >= maxSlots) break;
-      if (cost + cCost > maxBudget) continue;
-      if (c.type === QUEEN && queens >= MAX_QUEENS) continue;
-      squad.push(c);
-      cost += cCost;
-      if (c.type === QUEEN) queens++;
-    }
-    // Garante o mínimo de rei + 3 mesmo se o orçamento apertar.
-    if (squad.length < 4) {
-      for (const c of [...sorted].reverse()) {
-        if (squad.length >= 4) break;
-        if (!squad.some((s) => s.id === c.id)) squad.push(c);
-      }
-    }
-    const ordered = [...squad].sort((a, b) => priority(a.type) - priority(b.type));
-    const squares = formationSquares(ordered.map((c) => c.type), 1);
-    const placed: Record<number, string> = {};
-    ordered.forEach((c, i) => {
-      const sq = squares[i];
-      if (sq !== undefined) placed[sq] = c.id;
-    });
-    setDeploy({ ...deploy, placed });
+    setDeploy({ ...deploy, placed: autoPlacedFor(progressRef.current) });
     setDeployPick(null);
     setMessage("Formação automática pronta. Ajusta como quiser antes de começar.");
   };
@@ -763,42 +850,54 @@ export function RpgMode() {
     const p = progressRef.current;
     const occupantId = deploy.placed[sq];
     const occupant = occupantId ? p.army.find((c) => c.id === occupantId) : undefined;
-    if (deployPick) {
-      const picked = p.army.find((c) => c.id === deployPick);
-      if (!picked) return;
-      const alreadyPlaced = Object.entries(deploy.placed).find(([, id]) => id === picked.id);
-      if (!alreadyPlaced) {
-        if (Object.keys(deploy.placed).length >= slots && !occupant) {
-          setMessage(`Seu exército em campo cabe ${slots} personagens (rei incluído). Vença bosses pra abrir mais vagas.`);
-          return;
-        }
-        if (picked.type === QUEEN && deployQueens >= MAX_QUEENS) {
-          setMessage("Lei das Duas Coroas: no máximo 2 damas em campo. A terceira fica no acampamento.");
-          return;
-        }
+    if (!deployPick) {
+      // Toque numa peça em campo pega ela pra mover (nada some por acidente).
+      if (occupant) {
+        setDeployPick(occupant.id);
+        setMessage(
+          `${occupant.name} na mão: toca numa casa pra mover, ou toca nele de novo pra tirar de campo${occupant.type === KING ? " (o rei fica em campo)" : ""}.`,
+        );
       }
-      if (occupant && occupant.type === KING && picked.type !== KING) {
-        setMessage("O rei não sai de campo — ele é obrigatório. Move ele pra outra casa das suas duas fileiras.");
-        return;
-      }
-      const placed = { ...deploy.placed };
-      if (alreadyPlaced) delete placed[Number(alreadyPlaced[0])];
-      placed[sq] = picked.id;
-      setDeploy({ ...deploy, placed });
-      setDeployPick(null);
-      setMessage("");
       return;
     }
-    if (occupant) {
-      if (occupant.type === KING) {
-        setDeployPick(occupant.id);
-        setMessage("Rei selecionado: toca numa casa das suas duas fileiras pra mover ele.");
-      } else {
+    const picked = p.army.find((c) => c.id === deployPick);
+    if (!picked) return;
+    // Toque de novo na peça pega: tira de campo (rei só desseleciona).
+    if (occupant && occupant.id === picked.id) {
+      if (picked.type !== KING) {
         const placed = { ...deploy.placed };
         delete placed[sq];
         setDeploy({ ...deploy, placed });
+        setMessage(`${picked.name} voltou pro acampamento.`);
+      } else {
+        setMessage("");
+      }
+      setDeployPick(null);
+      return;
+    }
+    const alreadyPlaced = Object.entries(deploy.placed).find(([, id]) => id === picked.id);
+    if (!alreadyPlaced) {
+      if (Object.keys(deploy.placed).length >= slots && !occupant) {
+        setMessage(`Seu exército em campo cabe ${slots} personagens (rei incluído). Vença bosses pra abrir mais vagas.`);
+        return;
+      }
+      if (picked.type === QUEEN && deployQueens >= MAX_QUEENS && occupant?.type !== QUEEN) {
+        setMessage("Lei das Duas Coroas: no máximo 2 damas em campo. A terceira fica no acampamento.");
+        return;
       }
     }
+    if (occupant && occupant.type === KING && picked.type !== KING) {
+      setMessage("O rei não sai de campo — ele é obrigatório. Move ele pra outra casa das suas duas fileiras.");
+      return;
+    }
+    const placed = { ...deploy.placed };
+    if (alreadyPlaced) delete placed[Number(alreadyPlaced[0])];
+    // Troca de lugar quando a peça pega já estava em campo.
+    if (occupant && alreadyPlaced) placed[Number(alreadyPlaced[0])] = occupant.id;
+    placed[sq] = picked.id;
+    setDeploy({ ...deploy, placed });
+    setDeployPick(null);
+    setMessage("");
   };
 
   const startBattle = () => {
@@ -891,6 +990,7 @@ export function RpgMode() {
     setPromoMoves(null);
     setInspect(null);
     setConfirmFlee(false);
+    setBattleTab("skills");
     setMessage("");
     setView("battle");
   };
@@ -1404,6 +1504,7 @@ export function RpgMode() {
     }
     if (piece !== 0) {
       setInspect(charOf(b, b.ids[sq] ?? null));
+      if (piece < 0) setBattleTab("ficha");
     }
     if (piece > 0) {
       setSelected(selected === sq ? null : sq);
@@ -1422,7 +1523,7 @@ export function RpgMode() {
   // ---------- Peças de UI ----------
 
   const portraitOf = (c: Character, enemy: boolean) => {
-    if (enemy && c.name.startsWith("Miku")) return mikuImg;
+    if (enemy && c.name.startsWith("Miku")) return mikuQueenImg;
     if (enemy && c.name.includes("Rainha Carmesim")) return rainhaImg;
     if (
       enemy &&
@@ -1432,57 +1533,173 @@ export function RpgMode() {
     return PORTRAIT[c.type] ?? retratoPeao;
   };
 
+  /**
+   * Cada personagem é uma carta na mesa da cabana: banner com o nome,
+   * retrato emoldurado, o PODER dele em destaque (é isso que monta a
+   * equipe) e o custo de campo no rodapé. `compact` é a versão deitada
+   * pra ficha da batalha e pro recrutamento.
+   */
   const characterCard = (
     c: Character,
-    opts: { enemy?: boolean; action?: ReactNode; dimmed?: boolean } = {},
+    opts: { enemy?: boolean; action?: ReactNode; dimmed?: boolean; compact?: boolean } = {},
   ) => {
     const trait = traitById(c.trait);
     const xpNow = c.xp - charXpForLevel(c.level);
     const xpNext = charXpForLevel(c.level + 1) - charXpForLevel(c.level);
-    return (
-      <div
-        className="flex gap-3 rounded-xl border p-2.5"
-        style={{
-          background: PANEL,
-          borderColor: RARITY_COLOR[c.rarity],
-          opacity: opts.dimmed ? 0.55 : 1,
-        }}
-      >
-        <img
-          src={portraitOf(c, opts.enemy ?? false)}
-          alt={`Retrato de ${c.name}`}
-          className="h-16 w-14 shrink-0 rounded-lg object-cover object-top"
+    const [parch1, parch2] = PARCHMENT[c.rarity];
+    const parchVars = {
+      "--parch-1": parch1,
+      "--parch-2": parch2,
+      opacity: opts.dimmed ? 0.55 : 1,
+    } as CSSProperties;
+    const powerBlock = (
+      <div className="flex items-start gap-1.5 px-0.5">
+        <span
+          aria-hidden="true"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[13px]"
           style={{
-            border: `2px solid ${RARITY_COLOR[c.rarity]}`,
-            filter: opts.enemy ? "sepia(0.45) hue-rotate(-18deg) brightness(0.9)" : undefined,
+            background: "rgba(58,38,18,0.88)",
+            border: "1px solid rgba(255,244,214,0.5)",
+          }}
+        >
+          {trait.icon}
+        </span>
+        <p className="text-[11px] leading-tight" style={{ color: INK_TEXT }}>
+          <strong className="font-fantasy tracking-wide uppercase">
+            Poder · {trait.name}.{" "}
+          </strong>
+          {trait.description}
+        </p>
+      </div>
+    );
+    const footer = (
+      <div className="flex items-center justify-between gap-1.5">
+        <span
+          className="rounded-sm px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap"
+          style={{ background: "rgba(58,38,18,0.88)", color: "#f3e3bb" }}
+          title="Custo de campo"
+        >
+          {GLYPH[c.type]} custo {FIELD_COST[c.type] ?? 0}
+        </span>
+        <span
+          className="rounded-sm px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap"
+          style={{ background: "rgba(20,12,4,0.85)", color: RARITY_COLOR[c.rarity] }}
+        >
+          {RARITY_LABEL[c.rarity]}
+        </span>
+      </div>
+    );
+    const xpBar = (
+      <div
+        className="h-1.5 overflow-hidden rounded-full"
+        style={{ background: "rgba(58,38,18,0.4)" }}
+        aria-hidden="true"
+      >
+        <div
+          className="h-full rounded-full"
+          style={{
+            width: `${Math.min(100, (xpNow / Math.max(1, xpNext)) * 100)}%`,
+            background: "#7a4a12",
           }}
         />
-        <div className="min-w-0 flex-1">
-          <p className="font-fantasy truncate text-[15px] font-bold" style={{ color: BONE }}>
-            {GLYPH[c.type]} {c.name}
-          </p>
-          <p className="truncate text-xs" style={{ color: DIM }}>
-            {c.title} · {CLASS_NAME[c.type]} Nv. {c.level}
-          </p>
-          <p className="text-xs font-semibold" style={{ color: RARITY_COLOR[c.rarity] }}>
-            {RARITY_LABEL[c.rarity]}
-            <span style={{ color: DIM }}>
-              {" "}· custo de campo {FIELD_COST[c.type] ?? 0} · {trait.icon} {trait.name}
-            </span>
-          </p>
-          <div className="mt-1 h-1.5 overflow-hidden rounded-full" style={{ background: LINE }}>
-            <div
-              className="h-full rounded-full"
-              style={{
-                width: `${Math.min(100, (xpNow / Math.max(1, xpNext)) * 100)}%`,
-                background: GOLD,
-              }}
-            />
+      </div>
+    );
+    if (opts.compact) {
+      return (
+        <div
+          className="parchment flex gap-2.5 rounded-md border-2 p-2"
+          style={{ ...parchVars, borderColor: "#3a2612" }}
+        >
+          <img
+            src={portraitOf(c, opts.enemy ?? false)}
+            alt={`Retrato de ${c.name}`}
+            className="h-[84px] w-16 shrink-0 rounded-sm object-cover object-top"
+            style={{
+              border: `2px solid ${RARITY_COLOR[c.rarity]}`,
+              filter: opts.enemy ? "sepia(0.45) hue-rotate(-18deg) brightness(0.9)" : undefined,
+            }}
+          />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <p
+              className="font-fantasy truncate text-[15px] leading-tight font-bold tracking-wide uppercase"
+              style={{ color: INK_TEXT }}
+            >
+              {c.name}
+            </p>
+            <p className="truncate text-xs leading-tight" style={{ color: INK_DIM }}>
+              {c.title} · {CLASS_NAME[c.type]} Nv. {c.level}
+            </p>
+            {powerBlock}
+            {footer}
+            {opts.action}
           </div>
+        </div>
+      );
+    }
+    return (
+      <div
+        className="parchment flex h-full flex-col overflow-hidden rounded-md border-2"
+        style={{ ...parchVars, borderColor: "#3a2612" }}
+      >
+        <div
+          className="flex items-center justify-between gap-1 border-b-2 px-2 py-1"
+          style={{
+            borderColor: "rgba(58,38,18,0.55)",
+            background: "rgba(58,38,18,0.16)",
+          }}
+        >
+          <p
+            className="font-fantasy min-w-0 truncate text-[13px] leading-tight font-bold tracking-wide uppercase sm:text-[15px]"
+            style={{ color: INK_TEXT }}
+          >
+            {c.name}
+          </p>
+          <span
+            aria-hidden="true"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sm"
+            style={{ background: "rgba(58,38,18,0.88)", color: "#f3e3bb" }}
+          >
+            {GLYPH[c.type]}
+          </span>
+        </div>
+        <div className="px-2 pt-2">
+          <img
+            src={portraitOf(c, opts.enemy ?? false)}
+            alt={`Retrato de ${c.name}`}
+            className="aspect-[4/5] w-full rounded-sm object-cover object-top sm:aspect-[5/6]"
+            style={{
+              border: `2px solid ${RARITY_COLOR[c.rarity]}`,
+              filter: opts.enemy ? "sepia(0.45) hue-rotate(-18deg) brightness(0.9)" : undefined,
+            }}
+          />
+        </div>
+        <p
+          className="px-2 pt-1.5 text-center text-xs leading-tight"
+          style={{ color: INK_DIM }}
+        >
+          {c.title} · {CLASS_NAME[c.type]} Nv. {c.level}
+        </p>
+        <div className="px-2 pt-1.5">{powerBlock}</div>
+        <div className="mt-auto flex flex-col gap-1.5 px-2 pt-2 pb-2">
+          {xpBar}
+          {footer}
           {opts.action}
         </div>
       </div>
     );
+  };
+
+  const dialogueImg = (line: { who: string; name?: string }, node: MapNode) => {
+    if (line.who === "miku") return mikuQueenImg;
+    if (line.who === "zack") return retratoRei;
+    if (line.who === "boss" && node.chapterId)
+      return BOSS_IMG[chapterById(node.chapterId).bossImage];
+    if (line.name?.includes("Eco da Miku")) return mikuQueenImg;
+    if (line.name?.includes("Mercador")) return mercadorImg;
+    if (line.name?.includes("Dama")) return retratoDama;
+    if (line.name?.includes("Rei")) return retratoRei;
+    if (line.who === "npc") return retratoPeao;
+    return arenaImg;
   };
 
   const panelNode = panelNodeId ? nodeById(panelNodeId) : currentNode;
@@ -1509,7 +1726,8 @@ export function RpgMode() {
     const enemyQueens = enemies.filter((c) => c.type === QUEEN).length;
     return (
       <section
-        className="rounded-2xl border p-4"
+        ref={panelRef}
+        className="scroll-mt-3 rounded-2xl border p-4"
         style={{ background: PANEL, borderColor: LINE }}
         aria-label={node.title}
       >
@@ -1536,6 +1754,83 @@ export function RpgMode() {
           {node.description}
         </p>
 
+        {(() => {
+          const lines = nodeDialogue(node.id);
+          if (lines.length === 0) return null;
+          const step =
+            dialogue.nodeId === node.id
+              ? Math.min(dialogue.step, lines.length - 1)
+              : 0;
+          const line = lines[step];
+          if (!line) return null;
+          const speaker =
+            line.name ??
+            (line.who === "miku"
+              ? "Miku"
+              : line.who === "zack"
+                ? "Zack"
+                : line.who === "boss"
+                  ? (node.enemyName ?? "Boss")
+                  : "Crônica");
+          return (
+            <div className="mt-3" aria-label={`Conversa em ${node.title}`}>
+              <div className="flex min-h-[64px] items-start gap-3">
+                <img
+                  src={dialogueImg(line, node)}
+                  alt=""
+                  className="h-14 w-12 shrink-0 rounded-lg object-cover object-top"
+                  style={{
+                    border: `2px solid ${line.who === "boss" ? BLOOD : GOLD}`,
+                  }}
+                />
+                <div className="min-w-0">
+                  <p
+                    className="font-fantasy text-sm font-bold"
+                    style={{ color: line.who === "boss" ? "#fda4af" : GOLD }}
+                  >
+                    {speaker}
+                  </p>
+                  <p className="text-sm leading-relaxed" style={{ color: BONE }}>
+                    {line.text}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span aria-hidden="true" className="flex gap-1">
+                  {lines.map((_, i) => (
+                    <span
+                      key={i}
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ background: i <= step ? GOLD : LINE }}
+                    />
+                  ))}
+                </span>
+                {step < lines.length - 1 ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDialogue({ nodeId: node.id, step: step + 1 })
+                    }
+                    className="rounded-lg border px-3 py-1.5 text-sm font-bold"
+                    style={{ borderColor: GOLD, color: GOLD }}
+                  >
+                    Continuar conversa ▸
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setDialogue({ nodeId: node.id, step: 0 })}
+                    className="rounded-lg border px-3 py-1.5 text-sm font-semibold"
+                    style={{ borderColor: LINE, color: DIM }}
+                  >
+                    ↺ Ouvir de novo
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
         {enemies.length > 0 && (
           <div className="mt-3">
             <p className="text-sm font-semibold" style={{ color: BONE }}>
@@ -1548,15 +1843,18 @@ export function RpgMode() {
                   key={c.id}
                   className="flex items-center gap-1.5 rounded-full border py-0.5 pr-2.5 pl-0.5 text-xs"
                   style={{ borderColor: LINE, background: PANEL2, color: BONE }}
-                  title={`${c.name} — ${CLASS_NAME[c.type]} Nv. ${c.level}`}
+                  title={`${c.name} — ${CLASS_NAME[c.type]} Nv. ${c.level} · Poder: ${traitById(c.trait).name}`}
                 >
                   <img
                     src={portraitOf(c, true)}
                     alt=""
-                    className="h-6 w-6 rounded-full object-cover object-top"
-                    style={{ filter: "sepia(0.45) hue-rotate(-18deg) brightness(0.9)" }}
+                    className="h-6 w-6 rounded-full object-cover"
+                    style={{
+                      objectPosition: PORTRAIT_FOCUS[c.type] ?? "50% 15%",
+                      filter: "sepia(0.45) hue-rotate(-18deg) brightness(0.9)",
+                    }}
                   />
-                  {GLYPH[c.type]} {c.name} · Nv. {c.level}
+                  {GLYPH[c.type]} {c.name} · Nv. {c.level} · {traitById(c.trait).icon}
                 </span>
               ))}
             </div>
@@ -1570,6 +1868,62 @@ export function RpgMode() {
             </p>
           </div>
         )}
+
+        <div className="mt-3 flex flex-col gap-2">
+          {enemies.length > 0 && (
+            <p className="text-sm" style={{ color: DIM }}>
+              Perigo:{" "}
+              <span aria-label={`${Math.max(1, Math.min(5, Math.round(enemyBudget(node) / Math.max(4, budget))))} de 5`}>
+                {"☠".repeat(
+                  Math.max(
+                    1,
+                    Math.min(5, Math.round(enemyBudget(node) / Math.max(4, budget))),
+                  ),
+                )}
+              </span>{" "}
+              · exército inimigo custo {enemyBudget(node)} contra seu orçamento de{" "}
+              {budget}
+              {enemyBudget(node) > budget + 6
+                ? " — eles são bem maiores; desvio, loja ou recruta antes pode ajudar."
+                : enemyBudget(node) > budget
+                  ? " — um pouco maiores que você; skills fazem a diferença."
+                  : " — seu exército aguenta esse tamanho."}
+            </p>
+          )}
+          <div>
+            <p className="text-xs font-semibold tracking-wide uppercase" style={{ color: GOLD }}>
+              Estradas ligadas a este lugar
+            </p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {node.neighbors.map((id) => {
+                const nb = nodeById(id);
+                const nbCleared = progress.map.cleared.includes(id);
+                const nbUnlocked = nodeUnlocked(nb);
+                const nbReachable =
+                  currentNode.neighbors.includes(id) && nbUnlocked && !travelTo;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => onNodeClick(nb)}
+                    aria-label={`${nb.title}${id === currentNode.id ? ", você está aqui" : nbReachable ? ", viajar até aqui" : nbUnlocked ? ", ver no mapa" : ", bloqueado"}`}
+                    className="rounded-full border px-2.5 py-1 text-xs font-semibold"
+                    style={{
+                      borderColor: nbReachable ? GOLD : LINE,
+                      background: id === currentNode.id ? "#33240f" : PANEL2,
+                      color: nbUnlocked ? BONE : DIM,
+                      opacity: nbUnlocked ? 1 : 0.6,
+                    }}
+                  >
+                    {nbCleared ? "✓" : nbUnlocked ? NODE_ICON[nb.kind] : "🔒"}{" "}
+                    {nb.title}
+                    {id === currentNode.id ? " · você está aqui" : ""}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
 
         {!panelIsCurrent && (
           <p className="mt-3 text-sm" style={{ color: GOLD }}>
@@ -1658,7 +2012,7 @@ export function RpgMode() {
                   type="button"
                   onClick={() => onEventAction(node, "recruta")}
                   className="font-fantasy rounded-xl px-5 py-2.5 font-bold text-white"
-                  style={{ background: `linear-gradient(135deg, #4c1d95, ${BLOOD})` }}
+                  style={{ background: `linear-gradient(135deg, #14532d, ${BLOOD})` }}
                 >
                   ✦ {node.eventKind === "prisioneiro" ? "Libertar o prisioneiro" : "Ajudar o viajante"}
                 </button>
@@ -1680,7 +2034,7 @@ export function RpgMode() {
                         className="flex items-center gap-1.5 rounded-full border py-0.5 pr-2.5 pl-0.5 text-xs font-semibold"
                         style={{ borderColor: LINE, background: PANEL2, color: BONE }}
                       >
-                        <img src={portraitOf(c, false)} alt="" className="h-6 w-6 rounded-full object-cover object-top" />
+                        <img src={portraitOf(c, false)} alt="" className="h-6 w-6 rounded-full object-cover" style={{ objectPosition: PORTRAIT_FOCUS[c.type] ?? "50% 15%" }} />
                         {c.name}
                       </button>
                     ))}
@@ -1711,6 +2065,115 @@ export function RpgMode() {
     );
   };
 
+  /**
+   * Barra fixa no rodapé do mapa: a ação principal do lugar onde o Zack
+   * está (lutar, entrar na loja, abrir o baú) fica sempre ao alcance do
+   * polegar, sem precisar rolar até o painel do nó.
+   */
+  const renderStickyNodeAction = () => {
+    const node = panelNode;
+    const scrollToPanel = () =>
+      panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    let cta: ReactNode = null;
+    if (travelTo) {
+      cta = (
+        <span className="shrink-0 text-sm font-bold" style={{ color: GOLD }}>
+          Viajando…
+        </span>
+      );
+    } else if (!panelIsCurrent) {
+      cta = (
+        <button
+          type="button"
+          onClick={scrollToPanel}
+          className="font-fantasy shrink-0 rounded-xl border px-4 py-2.5 font-bold"
+          style={{ borderColor: GOLD, color: GOLD }}
+        >
+          Ver o lugar ▾
+        </button>
+      );
+    } else if (node.kind === "batalha" || node.kind === "elite" || node.kind === "boss") {
+      const inProgress =
+        battle && battle.nodeId === node.id && battle.status === "playing";
+      cta = (
+        <button
+          type="button"
+          onClick={() => (inProgress ? setView("battle") : nodeAction(node))}
+          className="font-fantasy shrink-0 rounded-xl px-4 py-2.5 font-bold text-white"
+          style={{ background: `linear-gradient(135deg, ${BLOOD}, #7f1d1d)` }}
+        >
+          ⚔ {inProgress ? "Continuar batalha" : panelCleared ? "Lutar de novo" : "Lutar"}
+        </button>
+      );
+    } else if (node.kind === "loja") {
+      cta = (
+        <button
+          type="button"
+          onClick={() => setView("shop")}
+          className="font-fantasy shrink-0 rounded-xl px-4 py-2.5 font-bold"
+          style={{ background: GOLD, color: "#1a1206" }}
+        >
+          🪙 Entrar na loja
+        </button>
+      );
+    } else if (node.kind === "tesouro" && !panelClaimed) {
+      cta = (
+        <button
+          type="button"
+          onClick={() => onTreasure(node)}
+          className="font-fantasy shrink-0 rounded-xl px-4 py-2.5 font-bold"
+          style={{ background: GOLD, color: "#1a1206" }}
+        >
+          💎 Abrir o baú
+        </button>
+      );
+    } else if (node.kind === "inicio") {
+      cta = (
+        <button
+          type="button"
+          onClick={() => setView("army")}
+          className="font-fantasy shrink-0 rounded-xl border px-4 py-2.5 font-bold"
+          style={{ borderColor: GOLD, color: GOLD }}
+        >
+          Ver exército
+        </button>
+      );
+    } else {
+      cta = (
+        <button
+          type="button"
+          onClick={scrollToPanel}
+          className="font-fantasy shrink-0 rounded-xl border px-4 py-2.5 font-bold"
+          style={{ borderColor: GOLD, color: GOLD }}
+        >
+          {panelClaimed ? "Ver o lugar ▾" : "Ver opções ▾"}
+        </button>
+      );
+    }
+    return (
+      <div
+        className="sticky bottom-2 z-20 flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-2 shadow-2xl"
+        style={{ background: PANEL2, borderColor: GOLD }}
+        aria-label={`Ação em ${node.title}`}
+      >
+        <div className="min-w-0">
+          <p className="font-fantasy truncate font-bold" style={{ color: BONE }}>
+            {NODE_ICON[node.kind]} {node.title}
+            {panelCleared ? " ✓" : ""}
+          </p>
+          <p className="truncate text-xs" style={{ color: DIM }}>
+            {travelTo
+              ? "Pela estrada, à luz de velas…"
+              : panelIsCurrent
+                ? "Você está aqui"
+                : `Você está em ${currentNode.title} — viaje pelos nós vizinhos`}
+          </p>
+        </div>
+        {cta}
+      </div>
+    );
+  };
+
   const renderMap = () => {
     const tokenNode = travelTo ? nodeById(travelTo) : currentNode;
     const edges: Array<[MapNode, MapNode]> = [];
@@ -1723,12 +2186,54 @@ export function RpgMode() {
         edges.push([node, nodeById(nb)]);
       }
     }
+    const nextChapter = CHAPTERS.find(
+      (c) => !progress.completed.includes(c.id),
+    );
+    const nextBossNode = nextChapter
+      ? NODES.find((n) => n.chapterId === nextChapter.id)
+      : undefined;
+    const openRoads = currentNode.neighbors
+      .map((id) => nodeById(id))
+      .filter((n) => nodeUnlocked(n));
+    const clearedCount = NODES.filter((n) =>
+      progress.map.cleared.includes(n.id),
+    ).length;
     return (
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-3 pb-16">
+        <section
+          className="relative overflow-hidden rounded-2xl border p-3"
+          style={{ background: PANEL, borderColor: GOLD }}
+          aria-label="Objetivo da viagem"
+        >
+          <div className="candle-flicker absolute inset-0" aria-hidden="true" />
+          <div className="relative flex items-start gap-3">
+            <img
+              src={mikuQueenImg}
+              alt="Miku, a Rainha Sombria, observando do outro lado da mesa"
+              className="h-16 w-12 shrink-0 rounded-md object-cover object-top"
+              style={{ border: `2px solid ${GOLD}`, transform: "rotate(-2deg)" }}
+            />
+            <div className="min-w-0">
+              <p className="font-fantasy font-bold" style={{ color: BONE }}>
+                {nextChapter && nextBossNode
+                  ? `🎯 Objetivo: derrubar ${nextChapter.bossName} em ${nextBossNode.title} (capítulo ${nextChapter.number}/6)`
+                  : "👑 Reino conquistado: a Rainha Sombria caiu. O tabuleiro sombrio é seu, Zack."}
+              </p>
+              <p className="mt-0.5 text-sm" style={{ color: DIM }}>
+                Você está em <strong style={{ color: BONE }}>{currentNode.title}</strong>{" "}
+                · {clearedCount}/{NODES.length} lugares concluídos ·{" "}
+                {openRoads.length} estrada(s) aberta(s) daqui
+                {openRoads.length > 1
+                  ? " — mais de um caminho, a escolha é do rei."
+                  : "."}
+              </p>
+            </div>
+          </div>
+        </section>
         <div
           ref={mapScrollRef}
           className="overflow-auto rounded-2xl border"
-          style={{ borderColor: LINE, maxHeight: "62dvh", background: INK }}
+          style={{ borderColor: LINE, maxHeight: "56svh", background: INK }}
           aria-label="Mapa das terras sombrias — clique num nó vizinho pra viajar"
         >
           <div
@@ -1741,7 +2246,7 @@ export function RpgMode() {
               className="absolute inset-0 h-full w-full object-cover"
               draggable={false}
             />
-            <div className="absolute inset-0" style={{ background: "rgba(11,9,16,0.18)" }} />
+            <div className="absolute inset-0" style={{ background: "rgba(8,20,13,0.26)" }} />
             <svg
               className="absolute inset-0 h-full w-full"
               viewBox="0 0 100 66.667"
@@ -1750,21 +2255,58 @@ export function RpgMode() {
             >
               {edges.map(([a, b]) => {
                 const open = nodeUnlocked(a) && nodeUnlocked(b);
+                const traveled =
+                  progress.map.cleared.includes(a.id) &&
+                  progress.map.cleared.includes(b.id);
+                const fromHere =
+                  a.id === currentNode.id || b.id === currentNode.id;
                 return (
-                  <line
-                    key={`${a.id}-${b.id}`}
-                    x1={a.x}
-                    y1={(a.y * 66.667) / 100}
-                    x2={b.x}
-                    y2={(b.y * 66.667) / 100}
-                    stroke={open ? GOLD : "#5b4a73"}
-                    strokeWidth={open ? 0.55 : 0.4}
-                    strokeDasharray="1.6 1.1"
-                    opacity={open ? 0.9 : 0.55}
-                  />
+                  <g key={`${a.id}-${b.id}`}>
+                    <line
+                      x1={a.x}
+                      y1={(a.y * 66.667) / 100}
+                      x2={b.x}
+                      y2={(b.y * 66.667) / 100}
+                      stroke="rgba(7,5,3,0.65)"
+                      strokeWidth={1.15}
+                      strokeLinecap="round"
+                    />
+                    <line
+                      x1={a.x}
+                      y1={(a.y * 66.667) / 100}
+                      x2={b.x}
+                      y2={(b.y * 66.667) / 100}
+                      stroke={traveled ? "#e8c766" : open ? GLOW : "#4a3b28"}
+                      strokeWidth={fromHere && open ? 0.8 : traveled ? 0.62 : 0.45}
+                      strokeDasharray={traveled ? undefined : "1.6 1.1"}
+                      strokeLinecap="round"
+                      opacity={open ? 0.95 : 0.5}
+                    />
+                  </g>
                 );
               })}
             </svg>
+            {[
+              { label: "Floresta Morta", x: 17, y: 88 },
+              { label: "Pântano Violeta", x: 90, y: 59 },
+              { label: "Ruínas de Cinzavale", x: 20, y: 34 },
+              { label: "Castelo Carmesim", x: 86, y: 31 },
+              { label: "Montanhas de Vidro Negro", x: 22, y: 9 },
+            ].map((region) => (
+              <span
+                key={region.label}
+                aria-hidden="true"
+                className="font-fantasy pointer-events-none absolute z-[5] -translate-x-1/2 text-center text-[13px] font-black tracking-[0.18em] whitespace-nowrap uppercase"
+                style={{
+                  left: `${region.x}%`,
+                  top: `${region.y}%`,
+                  color: "rgba(236,226,207,0.82)",
+                  textShadow: "0 2px 10px rgba(0,0,0,0.95), 0 0 22px rgba(0,0,0,0.8)",
+                }}
+              >
+                {region.label}
+              </span>
+            ))}
             {NODES.map((node) => {
               const unlocked = nodeUnlocked(node);
               const cleared = progress.map.cleared.includes(node.id);
@@ -1780,7 +2322,7 @@ export function RpgMode() {
                   style={{ left: `${node.x}%`, top: `${node.y}%`, minHeight: 0 }}
                 >
                   <span
-                    className="flex h-10 w-10 items-center justify-center rounded-full text-lg shadow-lg"
+                    className={`flex h-10 w-10 items-center justify-center rounded-full text-lg shadow-lg ${reachable ? "node-reachable" : ""}`}
                     style={{
                       background: isCurrent
                         ? GOLD
@@ -1790,16 +2332,16 @@ export function RpgMode() {
                             ? "#2e4a2e"
                             : PANEL,
                       color: isCurrent ? "#1a1206" : BONE,
-                      border: `2px solid ${reachable ? GOLD : isCurrent ? BONE : LINE}`,
+                      border: `2px solid ${reachable ? GLOW : isCurrent ? BONE : LINE}`,
                       opacity: unlocked ? 1 : 0.45,
-                      boxShadow: reachable ? `0 0 14px ${GOLD}` : undefined,
+                      boxShadow: reachable ? `0 0 14px ${GLOW}` : undefined,
                     }}
                   >
                     {cleared && !isCurrent ? "✓" : unlocked ? NODE_ICON[node.kind] : "🔒"}
                   </span>
                   <span
                     className="mt-0.5 rounded px-1.5 py-px text-[10px] leading-tight font-bold whitespace-nowrap"
-                    style={{ background: "rgba(11,9,16,0.78)", color: BONE }}
+                    style={{ background: "rgba(7,5,3,0.78)", color: BONE }}
                   >
                     {node.title}
                   </span>
@@ -1825,10 +2367,23 @@ export function RpgMode() {
             </div>
           </div>
         </div>
-        <p className="text-xs" style={{ color: DIM }}>
-          Clique num nó vizinho brilhando pra viajar pela estrada. Arraste o mapa pra explorar —
-          o castelo negro, lá no topo, é onde a Miku espera.
-        </p>
+        <div
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
+          style={{ color: DIM }}
+          aria-label="Legenda do mapa"
+        >
+          <span>⚔ batalha</span>
+          <span>☠ elite</span>
+          <span>♚ boss</span>
+          <span>🪙 loja</span>
+          <span>✦ evento</span>
+          <span>💎 tesouro</span>
+          <span>🔥 descanso</span>
+          <span>✓ concluído</span>
+          <span>🔒 bloqueado</span>
+          <span style={{ color: GLOW }}>anel verde pulsante = dá pra viajar pra lá</span>
+        </div>
+        {renderStickyNodeAction()}
         {renderNodePanel()}
       </div>
     );
@@ -1836,7 +2391,7 @@ export function RpgMode() {
 
   const renderSetsAndSkills = () => (
     <>
-      <section className="rounded-2xl border p-4" style={{ background: PANEL, borderColor: LINE }}>
+      <section aria-label="Sets do Rei">
         <h3 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>Sets do Rei</h3>
         <div className="mt-2 flex flex-col gap-2">
           {SETS.map((set) => {
@@ -1906,7 +2461,7 @@ export function RpgMode() {
         </div>
       </section>
 
-      <section className="rounded-2xl border p-4" style={{ background: PANEL, borderColor: LINE }}>
+      <section aria-label="Skills">
         <h3 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
           Skills <span className="text-sm" style={{ color: DIM }}>
             ({progress.equippedSkills.length}/{skillSlots(level)} equipadas)
@@ -1967,35 +2522,90 @@ export function RpgMode() {
 
   const renderArmy = () => (
     <div className="flex flex-col gap-3">
-      <section className="rounded-2xl border p-4" style={{ background: PANEL, borderColor: LINE }}>
+      <section aria-label="Seu exército">
         <h3 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
           Seu exército · {progress.army.length} personagens
         </h3>
-        <p className="mt-1 text-sm leading-relaxed" style={{ color: DIM }}>
-          Em campo cabem <strong style={{ color: BONE }}>{slots} personagens</strong> com custo
-          total até <strong style={{ color: BONE }}>{budget}</strong> — e no máximo{" "}
-          <strong style={{ color: GOLD }}>2 damas</strong> (Lei das Duas Coroas, vale pros dois
-          lados). Você tem {ownQueens} dama(s). Compre mais na loja e recrute pela viagem pra
-          crescer.
+        <p className="mt-0.5 text-sm" style={{ color: DIM }}>
+          Em campo: <strong style={{ color: BONE }}>{slots} personagens</strong> · custo até{" "}
+          <strong style={{ color: BONE }}>{budget}</strong> · máx.{" "}
+          <strong style={{ color: GOLD }}>2 damas</strong> (você tem {ownQueens})
         </p>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por poder">
+          <button
+            type="button"
+            aria-pressed={armyFilter === null}
+            onClick={() => setArmyFilter(null)}
+            className="rounded-full border px-2.5 py-1 text-xs font-bold"
+            style={{
+              borderColor: armyFilter === null ? GOLD : LINE,
+              background: armyFilter === null ? "#33240f" : PANEL,
+              color: armyFilter === null ? GOLD : DIM,
+            }}
+          >
+            Todos ({progress.army.length})
+          </button>
+          {TRAIT_IDS.filter((id) => progress.army.some((c) => c.trait === id)).map((id) => {
+            const trait = traitById(id);
+            const n = progress.army.filter((c) => c.trait === id).length;
+            const active = armyFilter === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setArmyFilter(active ? null : id)}
+                className="rounded-full border px-2.5 py-1 text-xs font-bold"
+                style={{
+                  borderColor: active ? GOLD : LINE,
+                  background: active ? "#33240f" : PANEL,
+                  color: active ? GOLD : DIM,
+                }}
+              >
+                {trait.icon} {trait.name} ({n})
+              </button>
+            );
+          })}
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
           {[...progress.army]
+            .filter((c) => !armyFilter || c.trait === armyFilter)
             .sort((a, b) => priority(a.type) - priority(b.type) || b.level - a.level)
             .map((c) => (
-              <div key={c.id}>
-                {characterCard(c, {
-                  action: (
-                    <p className="mt-1 text-xs" style={{ color: DIM }}>
-                      {traitById(c.trait).icon} {traitById(c.trait).description}
-                    </p>
-                  ),
-                })}
-              </div>
+              <div key={c.id} className="h-full">{characterCard(c)}</div>
             ))}
         </div>
       </section>
+      <section aria-label="Poderes da equipe">
+        <h3 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
+          Poderes da equipe
+        </h3>
+        <div className="mt-2.5 flex flex-col gap-1.5">
+          {TRAIT_IDS.map((id) => {
+            const trait = traitById(id);
+            const holders = progress.army.filter((c) => c.trait === id);
+            return (
+              <p
+                key={id}
+                className="flex items-baseline gap-2 text-sm"
+                style={{ color: holders.length > 0 ? BONE : DIM, opacity: holders.length > 0 ? 1 : 0.55 }}
+              >
+                <span aria-hidden="true">{trait.icon}</span>
+                <strong className="font-fantasy tracking-wide uppercase">
+                  {trait.name} ×{holders.length}
+                </strong>
+                <span className="min-w-0" style={{ color: DIM }}>
+                  {holders.length > 0
+                    ? holders.map((c) => c.name).join(", ")
+                    : "ninguém ainda — recruta ou compra na loja"}
+                </span>
+              </p>
+            );
+          })}
+        </div>
+      </section>
       {renderSetsAndSkills()}
-      <section className="rounded-2xl border p-4" style={{ background: PANEL, borderColor: LINE }}>
+      <section className="border-t pt-3" style={{ borderColor: LINE }} aria-label="Campanha">
         <p className="text-sm" style={{ color: DIM }}>
           Batalhas: {progress.battles} · Vitórias: {progress.wins} · Bosses vencidos:{" "}
           {progress.completed.length}/6
@@ -2064,7 +2674,7 @@ export function RpgMode() {
     );
     return (
       <div className="flex flex-col gap-3">
-        <section className="rounded-2xl border p-4" style={{ background: PANEL, borderColor: LINE }}>
+        <section aria-label={node.title}>
           <div className="flex items-start gap-3">
             <img
               src={mercadorImg}
@@ -2094,7 +2704,7 @@ export function RpgMode() {
               Estoque esgotado por aqui. Outras lojas vendem personagens mais fortes adiante na estrada.
             </p>
           ) : (
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {stock.map((item) => {
                 const price = priceOf(item.type, item.rarity, item.level);
                 const asChar: Character = {
@@ -2102,24 +2712,25 @@ export function RpgMode() {
                   rarity: item.rarity, level: item.level, xp: charXpForLevel(item.level),
                   trait: item.trait,
                 };
+                const queenBlocked = item.type === QUEEN && ownQueens >= MAX_QUEENS;
+                const missing = price - progress.coins;
                 return (
-                  <div key={item.id}>
+                  <div key={item.id} className="h-full">
                     {characterCard(asChar, {
                       action: (
-                        <div className="mt-1.5 flex items-center justify-between gap-2">
-                          <span className="text-xs" style={{ color: DIM }}>
-                            {traitById(item.trait).icon} {traitById(item.trait).description}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => buyCharacter(item.id)}
-                            disabled={progress.coins < price}
-                            className="shrink-0 rounded-lg px-3 py-1.5 text-sm font-bold disabled:opacity-40"
-                            style={{ background: GOLD, color: "#1a1206" }}
-                          >
-                            Alistar · {price} 🪙
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => buyCharacter(item.id)}
+                          disabled={missing > 0 || queenBlocked}
+                          className="w-full rounded-sm px-3 py-2 text-sm font-bold disabled:opacity-50"
+                          style={{ background: "#3a2612", color: "#f3e3bb" }}
+                        >
+                          {queenBlocked
+                            ? "♛ Lei das Duas Coroas"
+                            : missing > 0
+                              ? `Alistar · ${price} 🪙 · faltam ${missing}`
+                              : `Alistar · ${price} 🪙`}
+                        </button>
                       ),
                     })}
                   </div>
@@ -2129,7 +2740,7 @@ export function RpgMode() {
           )}
         </section>
 
-        <section className="rounded-2xl border p-4" style={{ background: PANEL, borderColor: LINE }}>
+        <section aria-label="Vender ao mercador">
           <h3 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
             "O que vai vender, estranho?"
           </h3>
@@ -2137,22 +2748,45 @@ export function RpgMode() {
             O mercador compra qualquer companheiro por metade do valor. O rei nunca sai, e o
             exército nunca fica abaixo de rei + 3.
           </p>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
             {progress.army
               .filter((c) => c.type !== KING)
               .map((c) => (
-                <div key={c.id}>
+                <div key={c.id} className="h-full">
                   {characterCard(c, {
-                    action: (
-                      <button
-                        type="button"
-                        onClick={() => sellCharacter(c)}
-                        className="mt-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold"
-                        style={{ borderColor: LINE, color: BONE }}
-                      >
-                        Dispensar · +{Math.floor(priceOf(c.type, c.rarity, c.level) / 2)} 🪙
-                      </button>
-                    ),
+                    action:
+                      sellConfirmId === c.id ? (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sellCharacter(c);
+                              setSellConfirmId(null);
+                            }}
+                            className="flex-1 rounded-sm px-2 py-2 text-sm font-bold text-white"
+                            style={{ background: BLOOD }}
+                          >
+                            Confirmar +{Math.floor(priceOf(c.type, c.rarity, c.level) / 2)} 🪙
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSellConfirmId(null)}
+                            className="rounded-sm border-2 px-2.5 py-2 text-sm font-bold"
+                            style={{ borderColor: "rgba(58,38,18,0.7)", color: INK_TEXT }}
+                          >
+                            Fica
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setSellConfirmId(c.id)}
+                          className="w-full rounded-sm border-2 px-3 py-2 text-sm font-bold"
+                          style={{ borderColor: "rgba(58,38,18,0.7)", color: INK_TEXT }}
+                        >
+                          Dispensar · +{Math.floor(priceOf(c.type, c.rarity, c.level) / 2)} 🪙
+                        </button>
+                      ),
                   })}
                 </div>
               ))}
@@ -2175,8 +2809,9 @@ export function RpgMode() {
         src={portraitOf(c, enemy)}
         alt=""
         draggable={false}
-        className="rounded-full object-cover object-top shadow-md"
+        className="rounded-full object-cover shadow-md"
         style={{
+          objectPosition: PORTRAIT_FOCUS[c.type] ?? "50% 15%",
           width: opts.small ? "78%" : "86%",
           aspectRatio: "1",
           border: `2px solid ${enemy ? BLOOD : GOLD}`,
@@ -2198,7 +2833,7 @@ export function RpgMode() {
       {c.level > 1 && (
         <span
           className="absolute -top-0.5 -left-0.5 rounded-full px-1 text-[9px] font-black"
-          style={{ background: "rgba(11,9,16,0.85)", color: BONE }}
+          style={{ background: "rgba(7,5,3,0.85)", color: BONE }}
         >
           {c.level}
         </span>
@@ -2206,27 +2841,41 @@ export function RpgMode() {
     </span>
   );
 
-  const boardShell = (children: ReactNode, label: string) => (
-    <div className="board-wrap relative mx-auto" style={{ perspective: "900px" }}>
+  const boardShell = (children: ReactNode, label: string, fixed = false) => {
+    // A perspectiva amplia a borda de baixo do tabuleiro inclinado; sem
+    // compensar, ela vaza do contêiner e é cortada — o tabuleiro "foge"
+    // e desalinha. Perspectiva proporcional à largura (240cqw do wrapper,
+    // que é o container) + escala exata fazem a borda mais larga caber
+    // justo e centrada em qualquer câmera e qualquer tela.
+    const sin = Math.sin((tilt * Math.PI) / 180);
+    const fit = tilt > 0 ? (2.4 / (2.4 + 0.5 * sin)) * 0.99 : 1;
+    return (
       <div
-        className="board-size grid grid-cols-8 grid-rows-8 overflow-hidden rounded-lg"
-        role="grid"
-        aria-label={label}
-        style={{
-          transform: tilt > 0 ? `rotateX(${tilt}deg)` : undefined,
-          transformStyle: "preserve-3d",
-          boxShadow: "0 24px 60px rgba(0,0,0,0.75)",
-          outline: `4px solid #241a30`,
-        }}
+        className={fixed ? "battle-board-wrap relative" : "board-wrap relative mx-auto"}
+        style={{ containerType: "inline-size" }}
       >
-        {children}
+        <div style={{ perspective: "240cqw" }}>
+          <div
+            className={`${fixed ? "battle-board" : "board-size"} grid grid-cols-8 grid-rows-8 overflow-hidden rounded-lg`}
+            role="grid"
+            aria-label={label}
+            style={{
+              transform: tilt > 0 ? `rotateX(${tilt}deg) scale(${fit})` : undefined,
+              transformStyle: "preserve-3d",
+              boxShadow: "0 24px 60px rgba(0,0,0,0.75)",
+              outline: `4px solid #2a1c0d`,
+            }}
+          >
+            {children}
+          </div>
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   const squareBg = (row: number, file: number, highlight: string | null) => {
     if (highlight) return highlight;
-    return (row + file) % 2 === 0 ? "#a89a7d" : "#3b2f4a";
+    return (row + file) % 2 === 0 ? "#c8a165" : "#22392b";
   };
 
   const renderDeploy = () => {
@@ -2245,24 +2894,19 @@ export function RpgMode() {
     const ready =
       deployChars.length >= 4 && deployCost <= budget && deployQueens <= MAX_QUEENS;
     return (
-      <div className="flex flex-col gap-3">
-        <section className="rounded-2xl border p-4" style={{ background: PANEL, borderColor: LINE }}>
-          <p className="text-xs font-semibold tracking-wide uppercase" style={{ color: BLOOD }}>
-            ⚔ {node.place}
-          </p>
-          <h3 className="font-fantasy text-xl font-bold" style={{ color: BONE }}>
-            Formação contra {node.enemyName ?? node.title}
-          </h3>
-          <p className="mt-1 text-sm leading-relaxed" style={{ color: DIM }}>
-            Monte seu exército nas suas duas fileiras: rei obrigatório, mínimo de 3 companheiros,
-            custo até <strong style={{ color: BONE }}>{budget}</strong>, até{" "}
-            <strong style={{ color: BONE }}>{slots} personagens</strong> e no máximo{" "}
-            <strong style={{ color: GOLD }}>2 damas</strong> — o inimigo segue a mesma lei (
-            {enemies.length} personagens, custo {enemyBudget(node)}).
-          </p>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm font-bold">
+      <div className="flex flex-col gap-2.5">
+        <div>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <h3 className="font-fantasy text-lg leading-tight font-bold" style={{ color: BONE }}>
+              ⚔ Contra {node.enemyName ?? node.title}
+            </h3>
+            <p className="text-xs font-semibold whitespace-nowrap" style={{ color: DIM }}>
+              Inimigo {enemies.length} · custo {enemyBudget(node)}
+            </p>
+          </div>
+          <div className="mt-1.5 flex max-w-full min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto text-[13px] font-bold">
             <span
-              className="rounded-full border px-3 py-1"
+              className="shrink-0 rounded-full border px-2.5 py-1 whitespace-nowrap"
               style={{
                 borderColor: deployCost > budget ? BLOOD : LINE,
                 color: deployCost > budget ? "#fda4af" : BONE,
@@ -2270,30 +2914,54 @@ export function RpgMode() {
             >
               Custo {deployCost}/{budget}
             </span>
-            <span className="rounded-full border px-3 py-1" style={{ borderColor: LINE, color: BONE }}>
-              Em campo {deployChars.length}/{slots}
+            <span className="shrink-0 rounded-full border px-2.5 py-1 whitespace-nowrap" style={{ borderColor: LINE, color: BONE }}>
+              Campo {deployChars.length}/{slots}
             </span>
             <span
-              className="rounded-full border px-3 py-1"
+              className="shrink-0 rounded-full border px-2.5 py-1 whitespace-nowrap"
               style={{ borderColor: deployQueens > MAX_QUEENS ? BLOOD : GOLD, color: GOLD }}
             >
-              ♛ Damas {deployQueens}/{MAX_QUEENS}
+              ♛ {deployQueens}/{MAX_QUEENS}
             </span>
-            <span className="rounded-full border px-3 py-1" style={{ borderColor: LINE, color: DIM }}>
-              No acampamento: {bench.length}
+            <span className="shrink-0 rounded-full border px-2.5 py-1 whitespace-nowrap" style={{ borderColor: LINE, color: DIM }}>
+              Reserva {bench.length}
             </span>
           </div>
-        </section>
+          <p className="mt-1.5 text-xs" style={{ color: DIM }}>
+            Já vem montada: ajusta tocando nas peças ou começa direto.
+          </p>
+          {deployChars.length > 0 && (
+            <p className="mt-1.5 flex max-w-full min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto text-xs whitespace-nowrap" style={{ color: DIM }}>
+              <span className="font-fantasy tracking-wide uppercase" style={{ color: GOLD }}>
+                Poderes:
+              </span>
+              {TRAIT_IDS.filter((id) => deployChars.some((c) => c.trait === id)).map((id) => {
+                const trait = traitById(id);
+                const n = deployChars.filter((c) => c.trait === id).length;
+                return (
+                  <span
+                    key={id}
+                    className="shrink-0 rounded-full border px-2 py-0.5 font-semibold"
+                    style={{ borderColor: LINE, background: PANEL2, color: BONE }}
+                    title={trait.description}
+                  >
+                    {trait.icon} {trait.name} ×{n}
+                  </span>
+                );
+              })}
+            </p>
+          )}
+        </div>
 
         <div
-          className="rounded-2xl border p-3"
+          className="relative overflow-hidden rounded-xl p-2.5"
           style={{
-            borderColor: LINE,
-            backgroundImage: `linear-gradient(rgba(11,9,16,0.72), rgba(11,9,16,0.88)), url(${arenaImg})`,
+            backgroundImage: `linear-gradient(rgba(7,5,3,0.62), rgba(7,5,3,0.85)), url(${mesaImg})`,
             backgroundSize: "cover",
             backgroundPosition: "center",
           }}
         >
+          <div className="candle-flicker absolute inset-0" aria-hidden="true" />
           {boardShell(
             Array.from({ length: 64 }, (_, sq) => {
               const row = sq >> 3;
@@ -2302,11 +2970,14 @@ export function RpgMode() {
               const ownId = deploy.placed[sq];
               const own = ownId ? progress.army.find((c) => c.id === ownId) : undefined;
               const isDeployZone = sq >= 48;
-              const highlight = deployPick && isDeployZone
-                ? (row + file) % 2 === 0
-                  ? "#cbbd8f"
-                  : "#57456e"
-                : null;
+              const highlight =
+                deployPick && ownId === deployPick
+                  ? "#9a741f"
+                  : deployPick && isDeployZone
+                    ? (row + file) % 2 === 0
+                      ? "#d8bd8a"
+                      : "#2c4636"
+                    : null;
               return (
                 <button
                   key={sq}
@@ -2318,7 +2989,7 @@ export function RpgMode() {
                   style={{ background: squareBg(row, file, highlight), minHeight: 0 }}
                 >
                   {file === 0 && (
-                    <span aria-hidden="true" className="absolute top-0.5 left-1 text-[10px] font-bold" style={{ color: (row + file) % 2 === 0 ? "#3b2f4a" : "#a89a7d" }}>
+                    <span aria-hidden="true" className="absolute top-0.5 left-1 text-[10px] font-bold" style={{ color: (row + file) % 2 === 0 ? "#22392b" : "#c8a165" }}>
                       {8 - row}
                     </span>
                   )}
@@ -2329,13 +3000,37 @@ export function RpgMode() {
             }),
             "Tabuleiro de formação do exército",
           )}
-          <p className="mt-2 text-center text-xs" style={{ color: DIM }}>
-            Toque num companheiro do acampamento e depois numa casa das suas duas fileiras.
-            Toque num personagem em campo pra tirar ele (o rei fica).
+          <p className="mt-1.5 px-2 text-center text-xs" style={{ color: DIM }}>
+            Toca numa peça em campo pra pegar ela · toca de novo pra tirar · acampamento abaixo
+            pra trocar quem entra.
           </p>
         </div>
 
-        <section className="rounded-2xl border p-4" style={{ background: PANEL, borderColor: LINE }}>
+          <div
+            className="rounded-2xl border p-2"
+            style={{ background: PANEL, borderColor: ready ? GOLD : LINE }}
+          >
+            <button
+              type="button"
+              onClick={startBattle}
+              disabled={!ready}
+              className="font-fantasy w-full rounded-xl px-5 py-3 text-lg font-black text-white disabled:opacity-40"
+              style={{ background: `linear-gradient(135deg, ${BLOOD}, #7f1d1d)` }}
+            >
+              ⚔ Começar a batalha ({deployChars.length} x {enemies.length})
+            </button>
+            {!ready && (
+              <p className="mt-1 text-center text-xs font-semibold" style={{ color: GOLD }}>
+                {deployChars.length < 4
+                  ? "Falta gente: rei + no mínimo 3 companheiros."
+                  : deployCost > budget
+                    ? `Custo ${deployCost}/${budget}: tira alguém pesado ou troca por um leve.`
+                    : "Lei das Duas Coroas: tire a terceira dama."}
+              </p>
+            )}
+          </div>
+
+        <section aria-label="Acampamento e início da batalha">
           <h4 className="font-fantasy font-bold" style={{ color: BONE }}>
             Acampamento {deployPick ? "· escolha a casa no tabuleiro" : ""}
           </h4>
@@ -2344,24 +3039,34 @@ export function RpgMode() {
               Todo mundo em campo. Compre ou recrute mais personagens pra ter reserva.
             </p>
           ) : (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {bench.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  aria-pressed={deployPick === c.id}
-                  onClick={() => setDeployPick(deployPick === c.id ? null : c.id)}
-                  className="flex items-center gap-1.5 rounded-full border py-0.5 pr-2.5 pl-0.5 text-xs font-semibold"
-                  style={{
-                    borderColor: deployPick === c.id ? GOLD : RARITY_COLOR[c.rarity],
-                    background: deployPick === c.id ? "#2a2110" : PANEL2,
-                    color: BONE,
-                  }}
-                >
-                  <img src={portraitOf(c, false)} alt="" className="h-7 w-7 rounded-full object-cover object-top" />
-                  {GLYPH[c.type]} {c.name} · Nv. {c.level} · custo {FIELD_COST[c.type]}
-                </button>
-              ))}
+            <div className="mt-2 flex max-h-[136px] min-h-[44px] flex-wrap content-start gap-1.5 overflow-y-auto">
+              {bench.map((c) => {
+                const [parch1, parch2] = PARCHMENT[c.rarity];
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-pressed={deployPick === c.id}
+                    aria-label={`${c.name}, ${CLASS_NAME[c.type]} nível ${c.level}, poder ${traitById(c.trait).name}, custo ${FIELD_COST[c.type]}`}
+                    onClick={() => setDeployPick(deployPick === c.id ? null : c.id)}
+                    className="parchment flex items-center gap-1.5 rounded-md border-2 py-1 pr-2.5 pl-1 text-xs font-bold"
+                    style={
+                      {
+                        "--parch-1": parch1,
+                        "--parch-2": parch2,
+                        borderColor: deployPick === c.id ? GLOW : "#3a2612",
+                        color: INK_TEXT,
+                        boxShadow:
+                          deployPick === c.id ? `0 0 12px ${GLOW}` : undefined,
+                        transform: deployPick === c.id ? "translateY(-3px)" : undefined,
+                      } as CSSProperties
+                    }
+                  >
+                    <img src={portraitOf(c, false)} alt="" className="h-9 w-9 rounded-sm object-cover" style={{ border: `1.5px solid ${RARITY_COLOR[c.rarity]}`, objectPosition: PORTRAIT_FOCUS[c.type] ?? "50% 15%" }} />
+                    {GLYPH[c.type]} {c.name} · Nv. {c.level} · {traitById(c.trait).icon} · custo {FIELD_COST[c.type]}
+                  </button>
+                );
+              })}
             </div>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
@@ -2414,26 +3119,8 @@ export function RpgMode() {
           </div>
           <button
             type="button"
-            onClick={startBattle}
-            disabled={!ready}
-            className="font-fantasy mt-3 w-full rounded-xl px-5 py-3 text-lg font-black text-white disabled:opacity-40"
-            style={{ background: `linear-gradient(135deg, ${BLOOD}, #7f1d1d)` }}
-          >
-            ⚔ Começar a batalha ({deployChars.length} x {enemies.length})
-          </button>
-          {!ready && (
-            <p className="mt-1 text-center text-xs" style={{ color: DIM }}>
-              {deployChars.length < 4
-                ? "Falta gente: rei + no mínimo 3 companheiros."
-                : deployCost > budget
-                  ? "Custo acima do orçamento de campo."
-                  : "Lei das Duas Coroas: tire a terceira dama."}
-            </p>
-          )}
-          <button
-            type="button"
             onClick={() => setView("map")}
-            className="mt-2 w-full text-sm underline"
+            className="mt-3 w-full text-sm underline"
             style={{ color: DIM }}
           >
             Voltar ao mapa sem lutar
@@ -2443,6 +3130,10 @@ export function RpgMode() {
     );
   };
 
+  // Tela de batalha FIXA: nada rola e nada muda de lugar durante a partida.
+  // Topo, tabuleiro, fala do comandante e painel de baixo têm altura
+  // travada; o que muda é só o conteúdo dentro deles (skills/crônica/ficha
+  // trocam no mesmo painel, promoção e resultado abrem por cima).
   const renderBattle = () => {
     if (!battle || !battleNode) {
       return (
@@ -2470,41 +3161,110 @@ export function RpgMode() {
     const reward = b.reward;
     const chapter = node.chapterId ? chapterById(node.chapterId) : null;
 
+    // Fala do comandante inimigo, derivada do estado da batalha.
+    const isMiku = node.id === "miku";
+    const commander =
+      b.enemies.find((c) => c.type === QUEEN) ??
+      b.enemies.find((c) => c.type === KING) ??
+      b.enemies[0];
+    const commanderImg = chapter
+      ? BOSS_IMG[chapter.bossImage]
+      : commander
+        ? portraitOf(commander, true)
+        : arenaImg;
+    const lastLog = b.log[b.log.length - 1] ?? "";
+    const tauntKey =
+      b.status === "won"
+        ? isMiku
+          ? "mikuVitoria"
+          : "fimVitoria"
+        : b.status === "lost"
+          ? isMiku
+            ? "mikuDerrota"
+            : "fimDerrota"
+          : b.status === "draw"
+            ? "abertura"
+            : checkSq >= 0 && b.turn === 1
+              ? isMiku
+                ? "mikuXeque"
+                : "xeque"
+              : checkSq >= 0
+                ? isMiku
+                  ? "mikuXequeSofrido"
+                  : "xequeSofrido"
+                : lastLog.includes("derrubou") && b.turn === -1
+                  ? isMiku
+                    ? "mikuPerdeu"
+                    : "perdeu"
+                  : lastLog.includes("derrubou") && b.turn === 1
+                    ? isMiku
+                      ? "mikuCapturou"
+                      : "capturou"
+                    : isMiku
+                      ? "mikuAbertura"
+                      : "abertura";
+    const taunts = BATTLE_TAUNTS[tauntKey] ?? BATTLE_TAUNTS["abertura"] ?? [];
+    const speech =
+      taunts[Math.floor(b.sanList.length / 2) % Math.max(1, taunts.length)] ??
+      "";
+
+    const statusText =
+      b.status === "won"
+        ? "Vitória!"
+        : b.status === "lost"
+          ? "Derrota"
+          : b.status === "draw"
+            ? "Empate"
+            : thinking
+              ? "Pensando…"
+              : b.turn === 1
+                ? checkSq >= 0
+                  ? "Xeque! Sua vez"
+                  : "Sua vez, Zack"
+                : "Vez do inimigo";
+
     return (
-      <div className="flex flex-col gap-3">
-        <section
-          className="rounded-2xl border p-3"
+      <div className="relative flex h-full min-h-0 flex-col">
+        {/* Topo fixo */}
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2">
+          <p className="font-fantasy min-w-0 truncate font-bold" style={{ color: BONE }}>
+            {node.title}
+            <span className="ml-2 text-sm font-semibold whitespace-nowrap" style={{ color: DIM }}>
+              {aliveOwn} x {aliveEnemy}
+              {queensOnBoard(b, 1) + queensOnBoard(b, -1) > 0
+                ? ` · ♛ ${queensOnBoard(b, 1)}x${queensOnBoard(b, -1)}`
+                : ""}
+            </span>
+          </p>
+          <p
+            role="status"
+            className="shrink-0 text-sm font-bold whitespace-nowrap"
+            style={{ color: GOLD }}
+          >
+            {statusText}
+          </p>
+          {b.status === "playing" && (
+            <button
+              type="button"
+              onClick={() => setConfirmFlee(true)}
+              className="shrink-0 rounded-lg border px-2.5 py-1 text-xs font-semibold"
+              style={{ borderColor: LINE, color: DIM }}
+            >
+              Fugir
+            </button>
+          )}
+        </div>
+
+        {/* Tabuleiro: ocupa o espaço que sobra, sempre no mesmo lugar */}
+        <div
+          className="battle-board-zone relative flex min-h-0 flex-1 items-start justify-center overflow-hidden rounded-xl p-2"
           style={{
-            borderColor: LINE,
-            backgroundImage: `linear-gradient(rgba(11,9,16,0.66), rgba(11,9,16,0.9)), url(${arenaImg})`,
+            backgroundImage: `linear-gradient(rgba(7,5,3,0.58), rgba(7,5,3,0.88)), url(${mesaImg})`,
             backgroundSize: "cover",
             backgroundPosition: "center",
           }}
         >
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <p className="font-fantasy font-bold" style={{ color: BONE }}>
-              {node.title}
-              <span className="ml-2 text-sm font-semibold" style={{ color: DIM }}>
-                {aliveOwn} x {aliveEnemy} em campo · ♛ {queensOnBoard(b, 1)} x {queensOnBoard(b, -1)}
-              </span>
-            </p>
-            <p role="status" className="text-sm font-bold" style={{ color: GOLD }}>
-              {b.status === "won"
-                ? "Vitória!"
-                : b.status === "lost"
-                  ? "Derrota"
-                  : b.status === "draw"
-                    ? "Empate"
-                    : thinking
-                      ? `${node.enemyName ?? "Inimigo"} pensando…`
-                      : b.turn === 1
-                        ? checkSq >= 0
-                          ? "Xeque! Sua vez"
-                          : "Sua vez, Zack"
-                        : "Vez do inimigo"}
-            </p>
-          </div>
-
+          <div className="candle-flicker absolute inset-0" aria-hidden="true" />
           {boardShell(
             Array.from({ length: 64 }, (_, sq) => {
               const row = sq >> 3;
@@ -2519,13 +3279,13 @@ export function RpgMode() {
                 checkSq === sq
                   ? "radial-gradient(circle, #ff3355 0%, #7f1d1d 78%)"
                   : selected === sq
-                    ? "#8a6d1f"
+                    ? "#9a741f"
                     : isHint
                       ? "#14532d"
                       : isLast
                         ? (row + file) % 2 === 0
-                          ? "#cbbd8f"
-                          : "#57456e"
+                          ? "#d8bd8a"
+                          : "#2c4636"
                         : null;
               return (
                 <button
@@ -2538,17 +3298,24 @@ export function RpgMode() {
                   style={{ background: squareBg(row, file, highlight), minHeight: 0 }}
                 >
                   {file === 0 && (
-                    <span aria-hidden="true" className="absolute top-0.5 left-1 text-[10px] font-bold" style={{ color: (row + file) % 2 === 0 ? "#3b2f4a" : "#a89a7d" }}>
+                    <span aria-hidden="true" className="absolute top-0.5 left-1 text-[10px] font-bold" style={{ color: (row + file) % 2 === 0 ? "#22392b" : "#c8a165" }}>
                       {8 - row}
                     </span>
                   )}
                   {row === 7 && (
-                    <span aria-hidden="true" className="absolute right-1 bottom-0.5 text-[10px] font-bold" style={{ color: (row + file) % 2 === 0 ? "#3b2f4a" : "#a89a7d" }}>
+                    <span aria-hidden="true" className="absolute right-1 bottom-0.5 text-[10px] font-bold" style={{ color: (row + file) % 2 === 0 ? "#22392b" : "#c8a165" }}>
                       {"abcdefgh"[file]}
                     </span>
                   )}
                   {dest && !dest.captured && (
-                    <span aria-hidden="true" className="absolute h-[26%] w-[26%] rounded-full" style={{ background: "rgba(11,9,16,0.45)" }} />
+                    <span
+                      aria-hidden="true"
+                      className="absolute h-[26%] w-[26%] rounded-full"
+                      style={{
+                        background: "rgba(87,230,163,0.75)",
+                        boxShadow: `0 0 10px ${GLOW}`,
+                      }}
+                    />
                   )}
                   {dest && dest.captured !== 0 && (
                     <span aria-hidden="true" className="absolute inset-[2%] rounded-full border-4" style={{ borderColor: "rgba(200,30,58,0.85)" }} />
@@ -2561,41 +3328,166 @@ export function RpgMode() {
               );
             }),
             "Tabuleiro de batalha",
+            true,
           )}
 
-          {/* Promoção (Lei das Duas Coroas pode barrar a dama) */}
+          {/* Promoção por cima do tabuleiro (não empurra nada) */}
           {promoMoves && (
-            <div className="mt-3 rounded-xl border p-3 text-center" style={{ background: PANEL, borderColor: GOLD }}>
-              <p className="font-fantasy font-bold" style={{ color: BONE }}>
-                Ascensão do peão — vira o quê?
-              </p>
-              {queensOnBoard(b, 1) >= MAX_QUEENS && (
-                <p className="text-xs" style={{ color: GOLD }}>
-                  Lei das Duas Coroas: você já tem 2 damas em campo, promoção pra dama está barrada.
+            <div className="absolute inset-0 z-20 flex items-center justify-center p-4" style={{ background: "rgba(4,3,2,0.78)" }}>
+              <div className="w-full max-w-sm rounded-2xl border p-4 text-center" style={{ background: PANEL, borderColor: GOLD }}>
+                <p className="font-fantasy font-bold" style={{ color: BONE }}>
+                  Ascensão do peão — vira o quê?
                 </p>
-              )}
-              <div className="mt-2 flex justify-center gap-2">
-                {promoMoves.map((move) => (
-                  <button
-                    key={move.promo}
-                    type="button"
-                    aria-label={`Promover para ${CLASS_NAME[move.promo]}`}
-                    onClick={() => doPlayerMove(move)}
-                    className="flex w-16 flex-col items-center gap-1 rounded-xl border p-2"
-                    style={{ borderColor: LINE, background: PANEL2, color: BONE }}
-                  >
-                    <img src={PORTRAIT[move.promo]} alt="" className="h-10 w-10 rounded-full object-cover object-top" style={{ border: `2px solid ${GOLD}` }} />
-                    <span className="text-xs font-semibold">{CLASS_NAME[move.promo]}</span>
-                  </button>
-                ))}
+                {queensOnBoard(b, 1) >= MAX_QUEENS && (
+                  <p className="text-xs" style={{ color: GOLD }}>
+                    Lei das Duas Coroas: você já tem 2 damas em campo, promoção pra dama está barrada.
+                  </p>
+                )}
+                <div className="mt-3 flex justify-center gap-2">
+                  {promoMoves.map((move) => (
+                    <button
+                      key={move.promo}
+                      type="button"
+                      aria-label={`Promover para ${CLASS_NAME[move.promo]}`}
+                      onClick={() => doPlayerMove(move)}
+                      className="parchment flex w-16 flex-col items-center gap-1 rounded-md border-2 p-2"
+                      style={
+                        {
+                          "--parch-1": "#dcb26a",
+                          "--parch-2": "#bd8c40",
+                          borderColor: "#3a2612",
+                          color: INK_TEXT,
+                        } as CSSProperties
+                      }
+                    >
+                      <img src={PORTRAIT[move.promo]} alt="" className="h-12 w-11 rounded-sm object-cover object-top" style={{ border: `2px solid ${GOLD}` }} />
+                      <span className="font-fantasy text-xs font-bold tracking-wide uppercase">{CLASS_NAME[move.promo]}</span>
+                    </button>
+                  ))}
+                </div>
+                <button type="button" onClick={() => setPromoMoves(null)} className="mt-3 text-sm underline" style={{ color: DIM }}>
+                  Cancelar
+                </button>
               </div>
-              <button type="button" onClick={() => setPromoMoves(null)} className="mt-2 text-sm underline" style={{ color: DIM }}>
-                Cancelar
-              </button>
             </div>
           )}
+        </div>
 
-          <div className="mt-2 flex items-center justify-between gap-2">
+        {/* Fala do comandante: altura travada */}
+        <div className="mt-1.5 flex h-[104px] shrink-0 items-center gap-2.5 px-0.5">
+          <img
+            src={commanderImg}
+            alt=""
+            className="h-[100px] w-[80px] shrink-0 rounded-md object-cover object-top"
+            style={{ border: `2px solid ${isMiku ? GOLD : BLOOD}` }}
+          />
+          <div className="min-w-0 flex-1">
+            <p
+              className="font-fantasy truncate text-sm font-bold"
+              style={{ color: isMiku ? GOLD : "#fda4af" }}
+            >
+              {node.enemyName ?? "Comandante inimigo"}
+            </p>
+            <p role="status" className="line-clamp-3 text-[15px] leading-snug" style={{ color: BONE }}>
+              {speech}
+            </p>
+          </div>
+          {!targeting && (
+            <div
+              className="flex shrink-0 flex-col items-end gap-1.5"
+              aria-label={`Exércitos em campo: ${aliveOwn} seus, ${aliveEnemy} inimigos`}
+            >
+              <div className="flex max-w-[118px] flex-wrap justify-end gap-1">
+                {b.deployedIds.map((id) => {
+                  const c = progress.army.find((a) => a.id === id);
+                  if (!c) return null;
+                  const alive = b.ids.includes(id);
+                  return (
+                    <img
+                      key={id}
+                      src={portraitOf(c, false)}
+                      alt=""
+                      title={`${c.name}${alive ? "" : " (caído)"}`}
+                      className="h-7 w-7 rounded-full object-cover"
+                      style={{
+                        objectPosition: PORTRAIT_FOCUS[c.type] ?? "50% 15%",
+                        border: `2px solid ${GOLD}`,
+                        opacity: alive ? 1 : 0.3,
+                        filter: alive ? undefined : "grayscale(1)",
+                      }}
+                    />
+                  );
+                })}
+              </div>
+              <div className="flex max-w-[118px] flex-wrap justify-end gap-1">
+                {b.enemies.map((c) => {
+                  const alive = b.ids.includes(c.id);
+                  return (
+                    <img
+                      key={c.id}
+                      src={portraitOf(c, true)}
+                      alt=""
+                      title={`${c.name}${alive ? "" : " (caído)"}`}
+                      className="h-7 w-7 rounded-full object-cover"
+                      style={{
+                        objectPosition: PORTRAIT_FOCUS[c.type] ?? "50% 15%",
+                        border: `2px solid ${BLOOD}`,
+                        opacity: alive ? 1 : 0.3,
+                        filter: alive
+                          ? "sepia(0.45) hue-rotate(-18deg) brightness(0.92)"
+                          : "grayscale(1)",
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {targeting ? (
+            <button
+              type="button"
+              onClick={() => {
+                setTargeting(null);
+                setMessage("");
+              }}
+              className="shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-bold"
+              style={{ borderColor: GOLD, color: GOLD }}
+            >
+              Cancelar {targeting.skill.name}
+            </button>
+          ) : null}
+        </div>
+
+        {/* Painel inferior fixo: skills, crônica e ficha no mesmo lugar */}
+        <section
+          className="mt-1.5 flex h-[196px] shrink-0 flex-col"
+          aria-label="Painel da batalha"
+        >
+          <div className="flex h-9 shrink-0 items-center justify-between gap-2">
+            <div className="flex gap-1.5" role="group" aria-label="Painel da batalha">
+              {(
+                [
+                  { id: "skills", label: "Skills" },
+                  { id: "cronica", label: "Crônica" },
+                  { id: "ficha", label: "Ficha" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={battleTab === tab.id}
+                  onClick={() => setBattleTab(tab.id)}
+                  className="rounded-lg border px-2.5 py-1.5 text-xs font-bold"
+                  style={{
+                    borderColor: battleTab === tab.id ? GOLD : LINE,
+                    background: battleTab === tab.id ? "#33240f" : PANEL2,
+                    color: battleTab === tab.id ? GOLD : DIM,
+                  }}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
             <div className="flex overflow-hidden rounded-lg border" style={{ borderColor: LINE }} role="group" aria-label="Câmera do tabuleiro">
               {[
                 { label: "2D", value: 0 },
@@ -2610,9 +3502,9 @@ export function RpgMode() {
                     setTilt(cam.value);
                     localStorage.setItem("xadrez-rpg-camera", String(cam.value));
                   }}
-                  className="px-3 py-1.5 text-xs font-bold"
+                  className="px-2 py-1.5 text-[11px] font-bold"
                   style={{
-                    background: tilt === cam.value ? GOLD : PANEL,
+                    background: tilt === cam.value ? GOLD : PANEL2,
                     color: tilt === cam.value ? "#1a1206" : DIM,
                   }}
                 >
@@ -2620,210 +3512,230 @@ export function RpgMode() {
                 </button>
               ))}
             </div>
-            {fallenNames.length > 0 && (
-              <p className="text-right text-xs" style={{ color: DIM }}>
-                Caídos: {fallenNames.join(", ")} (voltam ao acampamento)
-              </p>
-            )}
           </div>
-        </section>
 
-        {inspect && (
-          <section aria-label={`Ficha de ${inspect.name}`}>
-            {characterCard(inspect, {
-              enemy: b.enemies.some((c) => c.id === inspect.id),
-              action: (
-                <p className="mt-1 text-xs" style={{ color: DIM }}>
-                  {traitById(inspect.trait).icon} {traitById(inspect.trait).name}:{" "}
-                  {traitById(inspect.trait).description}
-                </p>
-              ),
-            })}
-          </section>
-        )}
-
-        {/* Mana e skills */}
-        <section className="rounded-2xl border p-4" style={{ background: PANEL, borderColor: LINE }}>
-          <div className="flex items-center justify-between">
-            <p className="font-fantasy font-bold" style={{ color: BONE }}>
-              Mana {b.mana}/{b.maxMana}
-              {b.extraArmed ? " · ⚡ impulso armado" : ""}
-              {b.freezeArmed ? " · ❄ congelamento armado" : ""}
-            </p>
-            <p className="text-xs" style={{ color: DIM }}>+1 por lance seu, +1 ao capturar</p>
-          </div>
-          <div className="mt-1.5 h-2.5 overflow-hidden rounded-full" style={{ background: LINE }}>
-            <div
-              className="h-full rounded-full transition-all"
-              style={{ width: `${(b.mana / Math.max(1, b.maxMana)) * 100}%`, background: "#7c3aed" }}
-            />
-          </div>
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {progress.equippedSkills.map((id) => {
-              const skill = skillById(id);
-              if (!skill) return null;
-              const cd = b.cooldowns[id] ?? 0;
-              const cost = skillCost(skill);
-              const disabled =
-                b.status !== "playing" || b.turn !== 1 || thinking || cd > 0 || b.mana < cost;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => activateSkill(skill)}
-                  className="rounded-xl border p-2.5 text-left disabled:opacity-40"
+          <div className="mt-2 min-h-0 flex-1">
+            {battleTab === "skills" && (
+              <div className="flex h-full flex-col">
+                <div className="flex h-6 shrink-0 items-center gap-2">
+                  <span className="text-xs font-bold whitespace-nowrap" style={{ color: BONE }}>
+                    Mana {b.mana}/{b.maxMana}
+                    {b.extraArmed ? " · ⚡ impulso armado" : ""}
+                    {b.freezeArmed ? " · ❄ congelamento armado" : ""}
+                  </span>
+                  <div className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full" style={{ background: LINE }}>
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{ width: `${(b.mana / Math.max(1, b.maxMana)) * 100}%`, background: GLOW }}
+                    />
+                  </div>
+                  <span className="hidden text-[11px] whitespace-nowrap sm:block" style={{ color: DIM }}>
+                    +1 por lance, +1 ao capturar
+                  </span>
+                </div>
+                <div
+                  className="mt-2 grid flex-1 gap-2"
                   style={{
-                    borderColor: targeting?.skill.id === id ? GOLD : LINE,
-                    background: PANEL2,
-                    color: BONE,
+                    gridTemplateColumns: `repeat(${Math.max(1, Math.min(4, progress.equippedSkills.length))}, minmax(0, 1fr))`,
                   }}
                 >
-                  <span className="font-fantasy block text-sm font-bold">
-                    {skill.icon} {skill.name}
-                  </span>
-                  <span className="text-xs" style={{ color: DIM }}>
-                    {cd > 0 ? `recarga: ${cd} lance(s)` : `${cost} mana`}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          {targeting && (
-            <button
-              type="button"
-              onClick={() => {
-                setTargeting(null);
-                setMessage("");
-              }}
-              className="mt-2 text-sm underline"
-              style={{ color: DIM }}
-            >
-              Cancelar {targeting.skill.name}
-            </button>
-          )}
-          <div className="mt-3 flex flex-wrap gap-2">
-            {b.status === "playing" &&
-              (confirmFlee ? (
-                <>
-                  <button type="button" onClick={flee} className="rounded-xl px-4 py-2.5 font-bold text-white" style={{ background: BLOOD }}>
-                    Confirmar fuga (conta como derrota)
-                  </button>
-                  <button type="button" onClick={() => setConfirmFlee(false)} className="rounded-xl border px-4 py-2.5 font-semibold" style={{ borderColor: LINE, color: BONE }}>
-                    Continuar lutando
-                  </button>
-                </>
-              ) : (
-                <button type="button" onClick={() => setConfirmFlee(true)} className="rounded-xl border px-4 py-2.5 font-semibold" style={{ borderColor: LINE, color: BONE }}>
-                  Fugir da batalha
-                </button>
-              ))}
+                  {progress.equippedSkills.map((id) => {
+                    const skill = skillById(id);
+                    if (!skill) return null;
+                    const cd = b.cooldowns[id] ?? 0;
+                    const cost = skillCost(skill);
+                    const disabled =
+                      b.status !== "playing" || b.turn !== 1 || thinking || cd > 0 || b.mana < cost;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => activateSkill(skill)}
+                        aria-label={`${skill.name}, ${cd > 0 ? `recarregando, ${cd} lances` : `${cost} de mana`}`}
+                        className="parchment flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-md border-2 px-1 py-1 disabled:opacity-40"
+                        style={
+                          {
+                            "--parch-1": "#d8a860",
+                            "--parch-2": "#b57a3e",
+                            borderColor:
+                              targeting?.skill.id === id ? GLOW : "#3a2612",
+                            color: INK_TEXT,
+                            boxShadow:
+                              targeting?.skill.id === id
+                                ? `0 0 14px ${GLOW}`
+                                : undefined,
+                          } as CSSProperties
+                        }
+                      >
+                        <span aria-hidden="true" className="text-xl leading-none">{skill.icon}</span>
+                        <span className="font-fantasy w-full truncate text-center text-[12px] font-bold tracking-wide uppercase">
+                          {skill.name}
+                        </span>
+                        <span
+                          className="text-[11px] font-bold"
+                          style={{ color: cd > 0 ? BLOOD : INK_DIM }}
+                        >
+                          {cd > 0 ? `recarga ${cd}` : `${"●".repeat(cost)} ${cost} mana`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {progress.equippedSkills.length === 0 && (
+                    <p className="flex items-center justify-center text-center text-sm" style={{ color: DIM }}>
+                      Nenhuma skill equipada — equipa no Exército antes da próxima batalha.
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+            {battleTab === "cronica" && (
+              <ol className="font-typewriter flex h-full flex-col gap-0.5 overflow-y-auto pr-1 text-[13px]" style={{ color: DIM }} aria-label="Crônica da batalha">
+                {[...b.log].reverse().map((line, i) => (
+                  <li key={`${i}-${line}`} style={i === 0 ? { color: BONE } : undefined}>
+                    {line}
+                  </li>
+                ))}
+              </ol>
+            )}
+            {battleTab === "ficha" && (
+              <div className="flex h-full flex-col gap-1.5 overflow-y-auto">
+                {inspect ? (
+                  characterCard(inspect, {
+                    enemy: b.enemies.some((c) => c.id === inspect.id),
+                    compact: true,
+                  })
+                ) : (
+                  <p className="flex flex-1 items-center justify-center px-4 text-center text-sm" style={{ color: DIM }}>
+                    Toca num personagem no tabuleiro pra ver a ficha dele aqui.
+                  </p>
+                )}
+                <p className="shrink-0 truncate text-xs" style={{ color: DIM }}>
+                  {fallenNames.length > 0
+                    ? `Caídos: ${fallenNames.join(", ")} (voltam ao acampamento no fim)`
+                    : "Ninguém caiu ainda. Que continue assim, Zack."}
+                </p>
+              </div>
+            )}
           </div>
         </section>
 
-        {/* Registro da batalha */}
-        <section className="rounded-2xl border p-4" style={{ background: PANEL, borderColor: LINE }}>
-          <h4 className="font-fantasy font-bold" style={{ color: BONE }}>Crônica da batalha</h4>
-          <ol className="mt-1 flex max-h-36 flex-col gap-0.5 overflow-y-auto text-sm" style={{ color: DIM }}>
-            {[...b.log].reverse().map((line, i) => (
-              <li key={`${i}-${line}`} style={i === 0 ? { color: BONE } : undefined}>
-                {line}
-              </li>
-            ))}
-          </ol>
-        </section>
+        {/* Confirmar fuga por cima (não empurra nada) */}
+        {confirmFlee && b.status === "playing" && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center p-4" style={{ background: "rgba(4,3,2,0.78)" }}>
+            <div className="w-full max-w-sm rounded-2xl border p-4 text-center" style={{ background: PANEL, borderColor: BLOOD }} role="dialog" aria-label="Confirmar fuga">
+              <p className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
+                Fugir da batalha?
+              </p>
+              <p className="mt-1 text-sm" style={{ color: DIM }}>
+                Conta como derrota, mas seu exército volta inteiro pro acampamento.
+              </p>
+              <div className="mt-3 flex gap-2">
+                <button type="button" onClick={flee} className="flex-1 rounded-xl px-4 py-2.5 font-bold text-white" style={{ background: BLOOD }}>
+                  Confirmar fuga
+                </button>
+                <button type="button" onClick={() => setConfirmFlee(false)} className="flex-1 rounded-xl border px-4 py-2.5 font-semibold" style={{ borderColor: LINE, color: BONE }}>
+                  Continuar lutando
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
-        {/* Fim de batalha */}
+        {/* Resultado por cima da tela fixa */}
         {b.status !== "playing" && reward && (
-          <section
-            className="rounded-2xl border-2 p-4 text-center"
-            style={{ background: PANEL, borderColor: b.status === "won" ? GOLD : BLOOD }}
-            aria-label="Resultado da batalha"
-          >
-            <p className="font-fantasy text-2xl font-black" style={{ color: BONE }}>
-              {b.status === "won" ? "⚔ Vitória!" : b.status === "lost" ? "☠ Derrota" : "Empate"}
-            </p>
-            <p className="mt-1 text-sm" style={{ color: DIM }}>
-              {b.endReason} · +{reward.xp} XP · +{reward.coins} moedas
-              {reward.levelAfter > reward.levelBefore
-                ? ` · Você subiu pro nível ${reward.levelAfter}! Orçamento de campo maior.`
-                : ""}
-            </p>
-            {reward.unlockedSkill && (
-              <p className="mt-1 font-semibold" style={{ color: GOLD }}>
-                Nova skill desbloqueada: {skillById(reward.unlockedSkill)?.icon}{" "}
-                {skillById(reward.unlockedSkill)?.name} — equipa no Exército!
+          <div className="absolute inset-0 z-30 flex items-center justify-center p-4" style={{ background: "rgba(4,3,2,0.82)" }}>
+            <section
+              className="max-h-full w-full max-w-md overflow-y-auto rounded-3xl border-2 p-5 text-center"
+              style={{ background: PANEL, borderColor: b.status === "won" ? GOLD : BLOOD }}
+              aria-label="Resultado da batalha"
+            >
+              <p className="font-fantasy text-3xl font-black" style={{ color: BONE }}>
+                {b.status === "won" ? "⚔ Vitória!" : b.status === "lost" ? "☠ Derrota" : "Empate"}
               </p>
-            )}
-            {reward.unlockedSet && (
-              <p className="mt-1 font-semibold" style={{ color: GOLD }}>
-                Set Lenda Roxa desbloqueado! Equipa no Exército, campeão.
+              <p className="mt-1 text-sm" style={{ color: DIM }}>
+                {b.endReason} · +{reward.xp} XP · +{reward.coins} moedas
+                {reward.levelAfter > reward.levelBefore
+                  ? ` · Você subiu pro nível ${reward.levelAfter}! Orçamento de campo maior.`
+                  : ""}
               </p>
-            )}
-            {reward.charGains.length > 0 && (
-              <p className="mt-2 text-sm" style={{ color: DIM }}>
-                {reward.charGains
-                  .map((g) => `${g.name} +${g.xp} XP${g.levelUp ? ` (Nv. ${g.levelUp}!)` : ""}`)
-                  .join(" · ")}
-              </p>
-            )}
-            <div className="mt-3 flex flex-wrap justify-center gap-2">
-              {reward.recruit &&
-                !progress.map.claimed.includes(`recruit:${node.id}`) && (
+              {reward.unlockedSkill && (
+                <p className="mt-1 font-semibold" style={{ color: GOLD }}>
+                  Nova skill desbloqueada: {skillById(reward.unlockedSkill)?.icon}{" "}
+                  {skillById(reward.unlockedSkill)?.name} — equipa no Exército!
+                </p>
+              )}
+              {reward.unlockedSet && (
+                <p className="mt-1 font-semibold" style={{ color: GOLD }}>
+                  Set Lenda Roxa desbloqueado! Equipa no Exército, campeão.
+                </p>
+              )}
+              {reward.charGains.length > 0 && (
+                <p className="mt-2 text-sm" style={{ color: DIM }}>
+                  {reward.charGains
+                    .map((g) => `${g.name} +${g.xp} XP${g.levelUp ? ` (Nv. ${g.levelUp}!)` : ""}`)
+                    .join(" · ")}
+                </p>
+              )}
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {reward.recruit &&
+                  !progress.map.claimed.includes(`recruit:${node.id}`) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openRecruit(node, "Um sobrevivente pede pra se juntar a você", 0.08, `recruit:${node.id}`)
+                      }
+                      className="font-fantasy rounded-xl px-4 py-2.5 font-bold"
+                      style={{ background: GOLD, color: "#1a1206" }}
+                    >
+                      ✦ Recrutar um personagem
+                    </button>
+                  )}
+                {chapter && (
                   <button
                     type="button"
-                    onClick={() =>
-                      openRecruit(node, "Um sobrevivente pede pra se juntar a você", 0.08, `recruit:${node.id}`)
-                    }
-                    className="font-fantasy rounded-xl px-4 py-2.5 font-bold"
-                    style={{ background: GOLD, color: "#1a1206" }}
+                    onClick={() => {
+                      setStory({
+                        chapter,
+                        phase: b.status === "won" ? "win" : "lose",
+                        line: 0,
+                        nodeId: node.id,
+                      });
+                      setView("story");
+                    }}
+                    className="rounded-xl border px-4 py-2.5 font-semibold"
+                    style={{ borderColor: LINE, color: BONE }}
                   >
-                    ✦ Recrutar um personagem
+                    Ver o desfecho
                   </button>
                 )}
-              {chapter && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setStory({
-                      chapter,
-                      phase: b.status === "won" ? "win" : "lose",
-                      line: 0,
-                      nodeId: node.id,
-                    });
-                    setView("story");
-                  }}
+                  onClick={() => openDeploy(node)}
                   className="rounded-xl border px-4 py-2.5 font-semibold"
                   style={{ borderColor: LINE, color: BONE }}
                 >
-                  Ver o desfecho
+                  Lutar de novo
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => openDeploy(node)}
-                className="rounded-xl border px-4 py-2.5 font-semibold"
-                style={{ borderColor: LINE, color: BONE }}
-              >
-                Lutar de novo
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPanelNodeId(node.id);
-                  setView("map");
-                }}
-                className="font-fantasy rounded-xl px-4 py-2.5 font-bold text-white"
-                style={{ background: `linear-gradient(135deg, #4c1d95, ${BLOOD})` }}
-              >
-                Voltar ao mapa
-              </button>
-            </div>
-          </section>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPanelNodeId(node.id);
+                    setView("map");
+                  }}
+                  className="font-fantasy rounded-xl px-4 py-2.5 font-bold text-white"
+                  style={{ background: `linear-gradient(135deg, #14532d, ${BLOOD})` }}
+                >
+                  Voltar ao mapa
+                </button>
+              </div>
+            </section>
+          </div>
         )}
       </div>
     );
   };
+
 
   const renderStory = () => {
     if (!story) return null;
@@ -2835,16 +3747,17 @@ export function RpgMode() {
           : story.chapter.outroLose;
     const line = lines[story.line];
     const speakerName =
-      line?.who === "miku"
+      line?.name ??
+      (line?.who === "miku"
         ? "Miku"
         : line?.who === "boss"
           ? story.chapter.bossName
           : line?.who === "zack"
             ? "Zack"
-            : "Crônica";
+            : "Crônica");
     const speakerImg =
       line?.who === "miku"
-        ? mikuImg
+        ? mikuQueenImg
         : line?.who === "boss"
           ? BOSS_IMG[story.chapter.bossImage]
           : line?.who === "zack"
@@ -2861,15 +3774,22 @@ export function RpgMode() {
     };
     return (
       <section className="overflow-hidden rounded-2xl border" style={{ borderColor: LINE, background: INK }}>
-        <div className="relative">
+        <div className="relative overflow-hidden" style={{ background: INK }}>
+          <img
+            src={BOSS_IMG[story.chapter.bossImage]}
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-md"
+          />
           <img
             src={BOSS_IMG[story.chapter.bossImage]}
             alt={story.chapter.bossName}
-            className="h-64 w-full object-cover object-top sm:h-80"
+            className="relative mx-auto h-[52svh] w-full object-contain object-top"
           />
+          <div className="candle-flicker absolute inset-0" aria-hidden="true" />
           <div
             className="absolute inset-0"
-            style={{ background: "linear-gradient(to top, rgba(11,9,16,0.95), transparent 55%)" }}
+            style={{ background: "linear-gradient(to top, rgba(7,5,3,0.95), transparent 55%)" }}
           />
           <div className="absolute right-4 bottom-3 left-4">
             <p className="text-xs font-semibold tracking-wide uppercase" style={{ color: GOLD }}>
@@ -2901,7 +3821,7 @@ export function RpgMode() {
                 type="button"
                 onClick={() => setStory({ ...story, line: story.line + 1 })}
                 className="font-fantasy flex-1 rounded-xl px-4 py-3 font-bold text-white"
-                style={{ background: `linear-gradient(135deg, #4c1d95, ${BLOOD})` }}
+                style={{ background: `linear-gradient(135deg, #14532d, ${BLOOD})` }}
               >
                 Continuar ▸
               </button>
@@ -2949,22 +3869,39 @@ export function RpgMode() {
           style={{ borderColor: LINE, background: INK }}
         >
           <div className="relative">
-            <img src={mapaImg} alt="As terras sombrias" className="h-44 w-full object-cover object-bottom sm:h-56" />
-            <div className="absolute inset-0" style={{ background: "linear-gradient(to top, rgba(11,9,16,0.96), transparent 60%)" }} />
+            <img
+              src={mesaImg}
+              alt="A mesa da cabana à luz de velas, com uma caveira e a floresta escura ao fundo"
+              className="h-52 w-full object-cover sm:h-64"
+            />
+            <div className="candle-flicker absolute inset-0" aria-hidden="true" />
+            <div className="absolute inset-0" style={{ background: "linear-gradient(to top, rgba(7,5,3,0.96), transparent 62%)" }} />
+            <img
+              src={mikuQueenImg}
+              alt="Miku, a Rainha Sombria, do outro lado da mesa"
+              className="absolute top-3 right-3 h-32 w-24 rounded-md object-cover object-top shadow-2xl sm:h-40 sm:w-28"
+              style={{ border: `2px solid ${GOLD}`, transform: "rotate(2deg)" }}
+            />
             <div className="absolute right-4 bottom-3 left-4">
               <h3 className="font-fantasy text-2xl font-black text-white">
                 Crônicas do Tabuleiro Sombrio
               </h3>
-              <p className="text-sm" style={{ color: BONE }}>
-                Ninguém começa com o exército completo, Zack. Você é o rei — escolha{" "}
-                <strong>3 companheiros</strong> pra começar a viagem. O resto a gente compra na
-                loja e recruta pelo caminho. E a Lei das Duas Coroas vale pra todo mundo: no
-                máximo 2 damas em campo.
+              <p className="text-sm italic" style={{ color: BONE }}>
+                Senta à mesa, Zack. A Rainha Sombria já acendeu as velas — e ela
+                está esperando no fim da estrada.
               </p>
             </div>
           </div>
+          <p className="p-4 text-sm leading-relaxed" style={{ color: DIM }}>
+            Ninguém começa com o exército completo. Você é o rei — escolha{" "}
+            <strong style={{ color: BONE }}>3 companheiros</strong> pra começar a
+            viagem. Cada carta tem um <strong style={{ color: GOLD }}>poder próprio</strong>:
+            combina os poderes pra montar a equipe. O resto a gente compra na loja
+            e recruta pelo caminho. E a Lei das Duas Coroas vale pra todo mundo:
+            no máximo 2 damas em campo.
+          </p>
         </section>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
           {STARTERS.map((s) => {
             const picked = starterPick.includes(s.key);
             const asChar: Character = {
@@ -2977,16 +3914,20 @@ export function RpgMode() {
                 type="button"
                 aria-pressed={picked}
                 onClick={() => toggle(s.key)}
-                className="rounded-xl text-left"
+                className="h-full rounded-md text-left"
                 style={{
-                  outline: picked ? `3px solid ${GOLD}` : "none",
+                  outline: picked ? `3px solid ${GLOW}` : "none",
                   outlineOffset: 2,
                   minHeight: 0,
+                  transform: picked ? "translateY(-4px)" : undefined,
                 }}
               >
                 {characterCard(asChar, {
                   action: (
-                    <p className="mt-1 text-xs" style={{ color: picked ? GOLD : DIM }}>
+                    <p
+                      className="text-xs leading-tight"
+                      style={{ color: picked ? "#14532d" : INK_DIM, fontWeight: picked ? 700 : 400 }}
+                    >
                       {picked ? "✓ No seu exército · " : ""}{s.flavor}
                     </p>
                   ),
@@ -2995,7 +3936,10 @@ export function RpgMode() {
             );
           })}
         </div>
-        <section className="rounded-2xl border p-4 text-center" style={{ background: PANEL, borderColor: LINE }}>
+        <section
+          className="sticky bottom-2 z-20 rounded-2xl border p-3 text-center shadow-2xl"
+          style={{ background: PANEL, borderColor: starterPick.length === 3 && cost <= 10 ? GOLD : LINE }}
+        >
           <p className="font-semibold" style={{ color: BONE }}>
             Escolhidos: {starterPick.length}/3 · custo de campo {cost}/10
             {cost > 10 ? " — acima do orçamento inicial, troca alguém pesado" : ""}
@@ -3023,7 +3967,7 @@ export function RpgMode() {
           <p style={{ color: DIM }}>
             {saved.isError
               ? "Não consegui carregar a campanha. Fecha e abre de novo?"
-              : "Acendendo as tochas do castelo…"}
+              : "Acendendo as velas da cabana…"}
           </p>
         </div>
       </OneScreen.Fill>
@@ -3036,32 +3980,115 @@ export function RpgMode() {
   const tabs: Array<{ id: View; label: string }> = [
     { id: "map", label: "🗺 Mapa" },
     { id: "army", label: `⚔ Exército (${progress.army.length})` },
-    { id: "shop", label: atShop ? "🪙 Loja" : "🪙 Loja (viaje até uma)" },
+    { id: "shop", label: atShop ? "🪙 Loja" : "🪙 Loja · longe" },
   ];
+
+  const recruitModal = recruit ? (
+        <div className="fixed inset-0 z-30 flex items-end justify-center p-3 sm:items-center" style={{ background: "rgba(4,3,2,0.82)" }}>
+          <div
+            className="max-h-[88svh] w-full max-w-lg overflow-y-auto rounded-3xl border p-4"
+            style={{ background: PANEL, borderColor: GOLD }}
+            role="dialog"
+            aria-label={recruit.title}
+          >
+            <h3 className="font-fantasy text-xl font-black" style={{ color: BONE }}>
+              ✦ {recruit.title}
+            </h3>
+            <p className="mt-1 text-sm" style={{ color: DIM }}>
+              Escolha um pra se juntar ao exército — ou dispense todos e fique com{" "}
+              {recruit.skipCoins} moedas.
+              {ownQueens >= MAX_QUEENS ? " (Sem damas: você já tem duas, a Lei é a Lei.)" : ""}
+            </p>
+            <div className="mt-3 flex flex-col gap-2">
+              {recruit.candidates.map((c) => (
+                <div key={c.id}>
+                  {characterCard(c, {
+                    compact: true,
+                    action: (
+                      <button
+                        type="button"
+                        onClick={() => resolveRecruit(c)}
+                        className="font-fantasy w-full rounded-sm px-3 py-1.5 text-sm font-bold text-white"
+                        style={{ background: `linear-gradient(135deg, #14532d, ${BLOOD})` }}
+                      >
+                        Recrutar {c.name}
+                      </button>
+                    ),
+                  })}
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => resolveRecruit(null)}
+              className="mt-3 w-full rounded-xl border px-4 py-2.5 font-semibold"
+              style={{ borderColor: LINE, color: BONE }}
+            >
+              Dispensar todos (+{recruit.skipCoins} 🪙)
+            </button>
+          </div>
+        </div>
+  ) : null;
+
+  // Batalha: tela fixa, sem rolagem — o tabuleiro nunca sai do lugar.
+  if (progress.army.length > 0 && view === "battle" && battle) {
+    return (
+      <OneScreen.Fill>
+        <div
+          className="pb-safe relative flex h-full min-h-0 flex-col px-2 pt-2 sm:px-4"
+          style={{ background: INK, backgroundImage: CABIN_BG, color: BONE }}
+        >
+          <div className="atmosphere absolute inset-0 z-[60]" aria-hidden="true" />
+          <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col pb-3">
+            {renderBattle()}
+          </div>
+          {(message || saveError) && (
+            <div
+              role="status"
+              className="absolute top-12 right-4 left-4 z-40 mx-auto flex max-w-md items-center justify-between gap-2 rounded-xl border px-3 py-2 text-sm font-semibold shadow-2xl"
+              style={{ borderColor: GOLD, background: "#33240f", color: BONE }}
+            >
+              <span>{message || saveError}</span>
+              <button
+                type="button"
+                aria-label="Fechar aviso"
+                onClick={() => setMessage("")}
+                className="shrink-0 rounded-full px-2 font-black"
+                style={{ color: GOLD }}
+              >
+                ✕
+              </button>
+            </div>
+          )}
+          {recruitModal}
+        </div>
+      </OneScreen.Fill>
+    );
+  }
 
   return (
     <OneScreen.Fill scroll>
-      <div className="min-h-full px-3 pt-3 pb-6 sm:px-4" style={{ background: INK, color: BONE }}>
+      <div
+        className="relative min-h-full overflow-x-clip px-3 pt-3 pb-6 sm:px-4"
+        style={{ background: INK, backgroundImage: CABIN_BG, color: BONE }}
+      >
+        <div className="atmosphere pointer-events-none fixed inset-0 z-[60]" aria-hidden="true" />
         <header className="mx-auto max-w-3xl">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <h2 className="font-fantasy text-xl leading-tight font-black sm:text-2xl">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <h2 className="font-fantasy text-base leading-tight font-black sm:text-lg">
+              Chess of Baldurs
+              <span className="ml-2 hidden text-xs font-semibold sm:inline" style={{ color: DIM }}>
                 Crônicas do Tabuleiro Sombrio
-              </h2>
-              <p className="text-xs" style={{ color: DIM }}>
-                Xadrez 2.0 · cada peça é um personagem · Lei das Duas Coroas: máx. 2 damas em campo
-              </p>
-            </div>
-            <div className="text-right text-sm font-bold">
-              <p>
-                Nv. {level} · {progress.coins} 🪙 · ♛ {ownQueens}/{MAX_QUEENS}
-              </p>
-              <p className="text-xs font-semibold" style={{ color: DIM }}>
-                campo: {slots} vagas · custo até {budget}
-              </p>
-            </div>
+              </span>
+            </h2>
+            <p className="text-[13px] font-bold whitespace-nowrap sm:text-sm">
+              Nv. {level} · {progress.coins} 🪙 · ♛ {ownQueens}/{MAX_QUEENS}
+              <span className="font-semibold" style={{ color: DIM }}>
+                {" "}· campo {slots} · custo {budget}
+              </span>
+            </p>
           </div>
-          <div className="mt-2 h-2 overflow-hidden rounded-full" style={{ background: LINE }} aria-label={`XP: ${xpInLevel} de ${xpToNext} pro nível ${level + 1}`}>
+          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full" style={{ background: LINE }} aria-label={`XP: ${xpInLevel} de ${xpToNext} pro nível ${level + 1}`}>
             <div
               className="h-full rounded-full transition-all"
               style={{ width: `${Math.min(100, (xpInLevel / Math.max(1, xpToNext)) * 100)}%`, background: GOLD }}
@@ -3069,7 +4096,7 @@ export function RpgMode() {
           </div>
 
           {progress.army.length > 0 && view !== "battle" && view !== "deploy" && view !== "story" && (
-            <nav aria-label="Seções do RPG" className="mt-3 flex gap-2">
+            <nav aria-label="Seções do RPG" className="mt-2 flex gap-2">
               {tabs.map((tab) => (
                 <button
                   key={tab.id}
@@ -3078,11 +4105,12 @@ export function RpgMode() {
                   onClick={() => {
                     setView(tab.id);
                     setMessage("");
+                    setSellConfirmId(null);
                   }}
-                  className="font-fantasy flex-1 rounded-xl border px-2 py-2.5 text-sm font-bold"
+                  className="font-fantasy flex-1 rounded-xl border px-2 py-2 text-sm font-bold"
                   style={{
                     borderColor: view === tab.id ? GOLD : LINE,
-                    background: view === tab.id ? "#2a2110" : PANEL,
+                    background: view === tab.id ? "#33240f" : PANEL,
                     color: view === tab.id ? GOLD : DIM,
                   }}
                 >
@@ -3093,8 +4121,21 @@ export function RpgMode() {
           )}
 
           {message && (
-            <p role="status" className="mt-3 rounded-xl border px-3 py-2 text-sm font-semibold" style={{ borderColor: GOLD, background: "#2a2110", color: BONE }}>
-              {message}
+            <p
+              role="status"
+              className="sticky top-2 z-30 mt-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-sm font-semibold shadow-2xl"
+              style={{ borderColor: GOLD, background: "#33240f", color: BONE }}
+            >
+              <span>{message}</span>
+              <button
+                type="button"
+                aria-label="Fechar aviso"
+                onClick={() => setMessage("")}
+                className="shrink-0 rounded-full px-1.5 font-black"
+                style={{ color: GOLD }}
+              >
+                ✕
+              </button>
             </p>
           )}
           {saveError && (
@@ -3103,7 +4144,7 @@ export function RpgMode() {
             </p>
           )}
 
-          <main className="mt-3">
+          <main className="mt-2.5">
             {progress.army.length === 0
               ? renderStarter()
               : view === "map"
@@ -3120,57 +4161,7 @@ export function RpgMode() {
           </main>
         </header>
 
-        {/* Escolha de recrutamento */}
-        {recruit && (
-          <div className="fixed inset-0 z-30 flex items-end justify-center p-3 sm:items-center" style={{ background: "rgba(5,3,10,0.82)" }}>
-            <div
-              className="max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-3xl border p-4"
-              style={{ background: PANEL, borderColor: GOLD }}
-              role="dialog"
-              aria-label={recruit.title}
-            >
-              <h3 className="font-fantasy text-xl font-black" style={{ color: BONE }}>
-                ✦ {recruit.title}
-              </h3>
-              <p className="mt-1 text-sm" style={{ color: DIM }}>
-                Escolha um pra se juntar ao exército — ou dispense todos e fique com{" "}
-                {recruit.skipCoins} moedas.
-                {ownQueens >= MAX_QUEENS ? " (Sem damas: você já tem duas, a Lei é a Lei.)" : ""}
-              </p>
-              <div className="mt-3 flex flex-col gap-2">
-                {recruit.candidates.map((c) => (
-                  <div key={c.id}>
-                    {characterCard(c, {
-                      action: (
-                        <div className="mt-1.5 flex items-center justify-between gap-2">
-                          <span className="text-xs" style={{ color: DIM }}>
-                            {traitById(c.trait).icon} {traitById(c.trait).description}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => resolveRecruit(c)}
-                            className="font-fantasy shrink-0 rounded-lg px-3 py-1.5 text-sm font-bold text-white"
-                            style={{ background: `linear-gradient(135deg, #4c1d95, ${BLOOD})` }}
-                          >
-                            Recrutar {c.name}
-                          </button>
-                        </div>
-                      ),
-                    })}
-                  </div>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => resolveRecruit(null)}
-                className="mt-3 w-full rounded-xl border px-4 py-2.5 font-semibold"
-                style={{ borderColor: LINE, color: BONE }}
-              >
-                Dispensar todos (+{recruit.skipCoins} 🪙)
-              </button>
-            </div>
-          </div>
-        )}
+        {recruitModal}
       </div>
     </OneScreen.Fill>
   );
