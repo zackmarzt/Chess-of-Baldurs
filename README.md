@@ -16,7 +16,7 @@ Não precisa instalar nada manualmente nem ter chave de API: o jogo roda dentro 
 
 A versão instalada fica registrada no arquivo `VERSION`, na raiz deste repositório, e o histórico de novidades fica em `CHANGELOG.md`.
 
-> **Nota sobre as artes:** as imagens (`.webp` em `client/src/assets/`) não vão neste repositório, porque o envio é só de arquivos de texto. Ao construir o jogo, o seu Muse deve gerar artes equivalentes nos mesmos caminhos — `mesa-cabana.webp` (a mesa da cabana com velas e caveira), `miku-rainha-sombria.webp` (a Miku de coroa negra e cabelinho roxo), `mercador.webp`, `campo-batalha.webp`, `guardiao-violeta.webp`, `rainha-carmesim.webp` e os retratos das peças (`retrato-rei.webp`, `retrato-dama.webp`, `retrato-torre.webp`, `retrato-bispo.webp`, `retrato-cavalo.webp`, `retrato-peao.webp`) — ou adaptar os imports. O restante do código está completo; o jogo é o mesmo, só a arte nasce de novo em cada cópia.
+> **Nota sobre as artes:** as imagens (`.webp` em `client/src/assets/`) não vão neste repositório, porque o envio é só de arquivos de texto. Ao construir o jogo, o seu Muse deve gerar artes equivalentes nos mesmos caminhos, em pintura a óleo à luz de velas combinando com o visual sombrio — `mesa-cabana.webp` (a mesa da cabana com velas e caveira), `miku-rainha-sombria.webp` (a Miku de coroa negra e cabelinho roxo), `mercador.webp`, `campo-batalha.webp`, `guardiao-violeta.webp`, `rainha-carmesim.webp`, os retratos das peças (`retrato-rei.webp`, `retrato-dama.webp`, `retrato-torre.webp`, `retrato-bispo.webp`, `retrato-cavalo.webp`, `retrato-peao.webp`), os retratos dos personagens das crônicas (`npc-bruna.webp`, `npc-lia.webp`, `npc-ivo.webp`, `npc-tal.webp`, `npc-madre.webp`, `npc-orin.webp`, `npc-sal.webp`), os panoramas das cidades (`cidade-acampamento.webp`, `cidade-corvo.webp`, `cidade-cinzavale.webp`, `cidade-forjas.webp`, `cidade-corte-negra.webp`) e os interiores (`interior-taverna.webp`, `interior-arquivo.webp`, `interior-templo.webp`) — ou adaptar os imports. O restante do código está completo; o jogo é o mesmo, só a arte nasce de novo em cada cópia.
 
 ### Verificação de atualizações (opcional — só se a pessoa quiser)
 
@@ -53,6 +53,7 @@ Um RPG dark de xadrez, à luz de velas:
 - História em **visual novel com escolhas** (incluindo a quest opcional "A oitava voz", com dois finais), progressão com XP, níveis e moedas, sets equipáveis e skills com mana.
 - **Tabuleiro 3D de madeira com peças esculpidas** (three.js) na formação e na batalha, com fallback 2D sem WebGL2 — e **mapa ilustrado das Terras Sombrias** com exploração de sublocais em 5 distritos (Acampamento, Entreposto do Corvo, Cinzavale, Bairro das Forjas e Corte Negra).
 - **Profundidade de roguelike**: 9 relíquias com draft 1-de-3 ao vencer elite/boss, 4 itens consumíveis, 11 Missões da Rainha Sombria, pactos da mesa pré-batalha, sinergia de poderes, aura do rei, combo de capturas, casas de terreno, reserva que entra no meio da batalha, fúria do boss, intenção do inimigo telegrafada, Ritual de Fusão, forja arriscada, serviços do mercador, modo Vela Negra pós-Miku e som do jogo.
+- **O jogo te reconhece como jogador** (a pitadinha de Baldur's Gate): uma **narradora em segunda pessoa** te saúda no mapa lembrando sua ausência, sua última derrota, sua sequência de vitórias e sua peça favorita. A aba **Crônica** é sua ficha de jogador — epíteto que evolui com os capítulos, tendência moldada pelas escolhas, registro da estrada, aprovação da Miku e dos NPCs e 17 feitos que concedem inspiração. Os diálogos falam no registro da época, com escolhas etiquetadas e **testes de perícia com d20 rolando na mesa**.
 
 ## O que tem aqui
 
@@ -61,6 +62,7 @@ Um RPG dark de xadrez, à luz de velas:
 - `client/src/Atlas.tsx` / `client/src/CampaignMap.tsx` — mapa ilustrado das Terras Sombrias e exploração de sublocais
 - `client/src/ChessTable.tsx` / `client/src/tableScene.ts` / `client/src/chessModels.ts` — tabuleiro 3D de madeira (three.js)
 - `client/src/Storybook.tsx` / `client/src/StoryArt.tsx` / `client/src/chronicles.ts` — diálogos com escolhas e a quest "A oitava voz"
+- `client/src/saga.ts` — a Saga do Jogador (narradora, Crônica, aprovação, feitos, testes de d20)
 - `client/src/chess.ts` — motor de xadrez (regras, busca alfa-beta, livro de aberturas)
 - `client/src/rpg-data.ts` — dados da campanha (personagens, lugares do mapa, preços, poderes)
 - `client/src/theme.css` — tema dark da cabana

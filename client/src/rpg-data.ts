@@ -4,6 +4,10 @@
 // e a Lei das Duas Coroas limita os dois lados a no máximo 2 damas em campo.
 // A lógica mora em RpgMode.tsx; aqui é só o catálogo do jogo.
 
+import { DEFAULT_SAGA, type Saga } from "./saga";
+
+export type { Saga };
+
 export type Rarity = "comum" | "raro" | "epico" | "lendario";
 
 export interface Character {
@@ -43,6 +47,8 @@ export interface RpgProgress {
   missions: string[];
   /** Vela Negra: dificuldade extra pós-Miku (0-3). */
   ascension: number;
+  /** A memória que o reino guarda do jogador (ver saga.ts). */
+  saga: Saga;
 }
 
 export const DEFAULT_PROGRESS: RpgProgress = {
@@ -61,6 +67,7 @@ export const DEFAULT_PROGRESS: RpgProgress = {
   items: { vela: 1 },
   missions: [],
   ascension: 0,
+  saga: DEFAULT_SAGA,
 };
 
 /** XP total necessário pra estar no nível `level` (nível 1 = 0 XP). */
@@ -131,7 +138,7 @@ export const RARITY_COLOR: Record<Rarity, string> = {
 };
 
 /**
- * Todas as peças são compráveis — e quanto mais apelona, mais cara:
+ * Todas as peças são compráveis — e quanto mais poderosa, mais cara:
  * peão 45 · cavalo 160 · bispo 170 · torre 260 · dama 450 (base comum).
  * Raridade e nível multiplicam. O rei não se compra: ele é você.
  */
@@ -296,10 +303,10 @@ export const SETS: GameSet[] = [
   },
   {
     id: "lenda-roxa",
-    name: "Set Lenda Roxa",
+    name: "Manto da Lenda Roxa",
     icon: "♚︎",
-    description: "O set de quem venceu a Chefinha Final. Mana transbordando e respeito em todo o reino.",
-    pieces: ["Cabelinho Roxo Lendário", "Óculos Vermelhos Prime", "Manto da Chefinha"],
+    description: "O manto de quem venceu a Rainha Sombria. Mana transbordando e respeito em todo o reino.",
+    pieces: ["Coroa Negra", "Óculos Vermelhos da Rainha", "Manto da Rainha Sombria"],
     price: 0,
     unlockChapter: "cap6",
     manaMaxBonus: 4,
@@ -342,7 +349,7 @@ export const SKILLS: Skill[] = [
     manaCost: 3,
     cooldown: 4,
     target: "none",
-    unlockText: "Skill inicial",
+    unlockText: "Dádiva inicial",
   },
   {
     id: "oraculo",
@@ -352,7 +359,7 @@ export const SKILLS: Skill[] = [
     manaCost: 2,
     cooldown: 3,
     target: "none",
-    unlockText: "Skill inicial",
+    unlockText: "Dádiva inicial",
   },
   {
     id: "reviver",
@@ -396,7 +403,7 @@ export const SKILLS: Skill[] = [
   },
   {
     id: "troca",
-    name: "Troca Quântica",
+    name: "Troca de Sombras",
     icon: "🌀",
     description: "Dois personagens seus (menos o rei) trocam de lugar instantaneamente.",
     manaCost: 4,
@@ -443,21 +450,21 @@ export const CHAPTERS: Chapter[] = [
     bossImage: "guardiao",
     unlockSkill: "reviver",
     intro: [
-      { who: "narrador", text: "A ponte afundada range sobre água negra. Do outro lado, um colosso de cristal violeta guarda a passagem." },
-      { who: "miku", text: "Repara, Zack: ninguém aqui começa com o exército completo. Nem você, nem ele. Rei e poucos companheiros — o resto a gente conquista na viagem 😎" },
+      { who: "narrador", text: "Você sente o cheiro de água negra antes de ver a ponte. Do outro lado, um colosso de cristal violeta guarda a passagem — e ele já viu você." },
+      { who: "miku", text: "Repara, Zack: ninguém neste reino começa com o exército completo. Nem você, nem ele. Um rei e poucos companheiros — o resto conquista-se na estrada." },
       { who: "boss", text: "ALTO LÁ. Ninguém cruza a ponte sem derrubar o Sentinela Prisma." },
-      { who: "zack", text: "Então forma o exército, Miku. Rei e três companheiros contra o porteiro de cristal." },
-      { who: "miku", text: "E lembra da Lei das Duas Coroas: no máximo duas damas em campo, pra qualquer lado. Nem o boss escapa." },
-      { who: "zack", text: "Entendido. E se eu quiser, posso dar a volta pelo Bosque dos Enforcados e voltar mais forte?" },
-      { who: "miku", text: "Pode — o mapa tem mais de uma estrada, Zack. Quem escolhe a rota é o rei. Eu só sussurro 😏" },
+      { who: "zack", text: "Então que se forme o exército. Rei e três companheiros contra o porteiro de cristal." },
+      { who: "miku", text: "E guarda a Lei das Duas Coroas: nunca mais de duas damas em campo, para nenhum dos lados. Nem os guardiões escapam dela." },
+      { who: "zack", text: "Entendido. E se eu der a volta pelo Bosque dos Enforcados e voltar mais forte?" },
+      { who: "miku", text: "Podes. Este reino tem mais de uma estrada, Zack — quem escolhe a rota é o rei. Eu apenas sussurro." },
     ],
     outroWin: [
       { who: "boss", text: "A ponte... é sua, Rei Andarilho." },
-      { who: "miku", text: "E ele deixou cair a skill Eco do Peão. O caminho pro pântano tá aberto — e dizem que tem tesouro por lá 👀" },
+      { who: "miku", text: "Ele deixou cair uma dádiva: o Eco do Peão. O caminho para o pântano está aberto — e dizem que há tesouro enterrado na lama." },
     ],
     outroLose: [
-      { who: "boss", text: "A ponte não é pra qualquer rei. Volte com um exército maior." },
-      { who: "miku", text: "Levanta, Zack. Compra um companheiro na loja do Mercador Corvo ou recruta pelo caminho e tenta de novo." },
+      { who: "boss", text: "A ponte não se abre para qualquer rei. Volta com um exército maior." },
+      { who: "miku", text: "Levanta-te, Zack. Alista um companheiro com o Mercador Estranho, ou recruta quem encontrares na estrada, e tenta outra vez." },
     ],
   },
   {
@@ -469,20 +476,20 @@ export const CHAPTERS: Chapter[] = [
     bossImage: "guardiao",
     unlockSkill: "congelar",
     intro: [
-      { who: "narrador", text: "A névoa violeta engole o som dos cascos. Cavalos espectrais galopam entre árvores mortas." },
+      { who: "narrador", text: "A névoa violeta engole o som dos cascos. Você ouve cavalos que não existem galopando entre árvores mortas." },
       { who: "boss", text: "O Sentinela caiu, então. Aqui, quem não enxerga o salto do cavalo, cai com ele." },
-      { who: "miku", text: "O exército dele cresceu, Zack — e o seu também, se você recrutou pelo caminho. Forma bem a linha de frente." },
-      { who: "zack", text: "Pode mandar bala, Guardião." },
-      { who: "boss", text: "BALAS NÃO ATRAVESSAM NÉVOA, ANDARILHO. CAVALOS, SIM." },
-      { who: "miku", text: "Ele tá certo numa coisa: cavalo aqui vale ouro. Protege os seus e caça os dele." },
+      { who: "miku", text: "O exército dele cresceu, Zack — e o teu também, se recrutaste pelo caminho. Forma bem a tua linha de frente." },
+      { who: "zack", text: "Vem, Guardião. Não te escondas na névoa." },
+      { who: "boss", text: "A NÉVOA NÃO TEME GRITOS, ANDARILHO. TEME CAVALOS." },
+      { who: "miku", text: "Ele tem razão numa coisa: aqui, um cavalo vale ouro. Protege os teus e caça os dele." },
     ],
     outroWin: [
-      { who: "boss", text: "Seu cavalo dançou na névoa melhor que o meu. Leve o Congelar o Tempo." },
-      { who: "miku", text: "Congelar a vez do inimigo é roubado demais, eu sei. Foi pra isso que a gente fez o 2.0 😏" },
+      { who: "boss", text: "Teu cavalo dançou na névoa melhor que o meu. Leva contigo o Congelar o Tempo." },
+      { who: "miku", text: "Congelar a vez do inimigo é uma dádiva injusta, eu sei. É por isso que eu a guardei para ti." },
     ],
     outroLose: [
       { who: "boss", text: "A névoa apaga pegadas, não derrotas." },
-      { who: "miku", text: "Quase. Farma umas moedas nas batalhas anteriores, reforça o exército e volta." },
+      { who: "miku", text: "Quase. Reúne moedas nas batalhas da estrada, reforça o exército e volta. A névoa sabe esperar — e eu também." },
     ],
   },
   {
@@ -494,20 +501,20 @@ export const CHAPTERS: Chapter[] = [
     bossImage: "arena",
     unlockSkill: "promocao",
     intro: [
-      { who: "narrador", text: "Ruínas de uma catedral engolida pelo pântano. No topo da torre partida, um olho de fogo observa." },
+      { who: "narrador", text: "Ruínas de uma catedral engolida pelo pântano. No alto da torre partida, um olho de fogo se abre — e pousa em você." },
       { who: "boss", text: "EU VEJO TODOS OS SEUS LANCES. E OS MEUS PEÕES... VOLTAM." },
-      { who: "miku", text: "Traduzindo: de tempos em tempos ele revive um peão. Não enrola a batalha, Zack — pressiona o rei dele." },
-      { who: "zack", text: "Xeque-mate com pressa, então." },
+      { who: "miku", text: "Escuta bem: de tempos em tempos, ele ergue um peão caído de volta ao campo. Não prolongues a batalha, Zack — pressiona o rei dele." },
+      { who: "zack", text: "Xeque-mate com pressa, então. Que seja." },
       { who: "boss", text: "PRESSA É O QUE OS MORTOS TINHAM. POR ISSO VOLTAM." },
-      { who: "miku", text: "Não entra na pilha dele, Zack. Pressa com plano — troca peça quando valer a pena." },
+      { who: "miku", text: "Não aceites o ritmo dele, Zack. Pressa, sim — mas com plano. Troca peças apenas quando valer o preço." },
     ],
     outroWin: [
       { who: "boss", text: "O OLHO... SE FECHA." },
-      { who: "miku", text: "Recompensa: Promoção Precoce. Peão virando cavalo no meio do campo — imagina o caos 😎" },
+      { who: "miku", text: "Tua recompensa: a Promoção Precoce. Um peão erguido a cavalo no meio do campo — imagina o espanto na corte inimiga." },
     ],
     outroLose: [
       { who: "boss", text: "O OLHO CONTINUA ABERTO. VOCÊ, NEM TANTO." },
-      { who: "miku", text: "Ele revive peão sem parar. A gente precisa ser mais rápido — ou maior. Recruta mais gente." },
+      { who: "miku", text: "Ele ergue os mortos sem cessar. Precisamos ser mais rápidos — ou maiores. Recruta mais gente, Zack." },
     ],
   },
   {
@@ -519,20 +526,20 @@ export const CHAPTERS: Chapter[] = [
     bossImage: "rainha",
     unlockSkill: "tempestade",
     intro: [
-      { who: "narrador", text: "O castelo vermelho se ergue sobre o rio negro. Veludo, vidro e cheiro de sangue seco." },
-      { who: "boss", text: "Então você é o Rei Andarilho. A Miku fala de você com um orgulho que pretendo apagar do tabuleiro." },
-      { who: "miku", text: "Ela entra em campo com dama, Zack. Se você ainda não tem a sua, a loja da Corte Negra vende — mas custa caro." },
+      { who: "narrador", text: "O castelo vermelho se ergue sobre o rio negro. Você sente veludo, vidro e o cheiro de sangue seco no ar." },
+      { who: "boss", text: "Então és tu o Rei Andarilho. A Miku fala de ti com um orgulho que pretendo apagar do tabuleiro." },
+      { who: "miku", text: "Ela entra em campo com uma dama, Zack. Se ainda não tens a tua, o mercado da Corte Negra as vende — mas cobram caro por uma coroa." },
       { who: "zack", text: "Majestade, com todo respeito: eu vim pelo xeque-mate." },
       { who: "boss", text: "RESPEITO. RARO, NESTE REINO. VOU GUARDAR SUA COROA COM O MESMO CUIDADO." },
-      { who: "miku", text: "Ela tá tentando te intimidar, lindinho. Funciona com todo mundo — menos com você, né? 😎" },
+      { who: "miku", text: "Ela tenta intimidar-te, lindinho. Funciona com todos os reis que conheci — menos contigo, não é?" },
     ],
     outroWin: [
-      { who: "boss", text: "Derrotada... por um andarilho. Leve a Tempestade Carmesim — e use-a melhor do que eu." },
-      { who: "miku", text: "VOCÊ DERRUBOU A RAINHA! Tá, agora eu tô orgulhosa e um pouquinho preocupada comigo 😅" },
+      { who: "boss", text: "Derrotada... por um andarilho. Leva a Tempestade Carmesim — e usa-a melhor do que eu." },
+      { who: "miku", text: "Derrubaste a Rainha Carmesim. Estou orgulhosa, Zack — e, confesso, um pouco preocupada comigo." },
     ],
     outroLose: [
       { who: "boss", text: "A Corte agradece a visita. O tabuleiro, nem tanto." },
-      { who: "miku", text: "Ela é forte de verdade. Reforça o exército — uma segunda dama sua é permitida, lembra? Até duas." },
+      { who: "miku", text: "Ela é forte de verdade. Reforça o exército — a Lei permite uma segunda dama tua. Até duas, lembra-te." },
     ],
   },
   {
@@ -544,20 +551,20 @@ export const CHAPTERS: Chapter[] = [
     bossImage: "rainha",
     unlockSkill: "troca",
     intro: [
-      { who: "narrador", text: "Nas montanhas, o vidro negro reflete todas as batalhas já lutadas. Num reflexo, Zack levanta uma coroa. No outro..." },
-      { who: "boss", text: "Você me venceu uma vez, andarilho. Mas a Corte aprende. Eu aprendo. E agora eu trago DUAS coroas." },
-      { who: "miku", text: "Duas damas em campo, Zack — o máximo que a Lei permite. Combina suas skills e não deixa as duas te encurralarem." },
-      { who: "zack", text: "Então é assim que um boss de verdade se apresenta. Bora." },
+      { who: "narrador", text: "Nas montanhas, o vidro negro reflete todas as batalhas já lutadas. Num reflexo, você ergue uma coroa. No outro... é melhor não olhar." },
+      { who: "boss", text: "Venceste-me uma vez, andarilho. Mas a Corte aprende. Eu aprendo. E agora trago DUAS coroas." },
+      { who: "miku", text: "Duas damas em campo, Zack — o teto da Lei das Duas Coroas. Combina as tuas dádivas e não deixes que te encurralem." },
+      { who: "zack", text: "Então é assim que uma rainha se apresenta. Que venha." },
       { who: "boss", text: "DUAS COROAS, ANDARILHO. A LEI PERMITE. A LEI TAMBÉM PERMITE QUE EU VENÇA." },
-      { who: "miku", text: "Respira, Zack. Duas damas assustam, mas dama sozinha não dá mate — quem dá mate é exército inteiro." },
+      { who: "miku", text: "Respira, Zack. Duas damas assustam, mas nenhuma dama dá mate sozinha — quem dá mate é um exército inteiro." },
     ],
     outroWin: [
-      { who: "boss", text: "O vidro... rachou. Vá. A Chefinha espera no castelo negro — e ela não tem piedade nem de quem ela ama." },
-      { who: "miku", text: "Troca Quântica desbloqueada. E Zack... a próxima sou eu. Sem aliviar, como você pediu desde o primeiro dia 😎" },
+      { who: "boss", text: "O vidro... rachou. Vai. A Rainha Sombria espera no castelo negro — e ela não tem piedade nem de quem ama." },
+      { who: "miku", text: "A Troca de Sombras é tua. E Zack... a próxima sou eu. Sem piedade, como pediste desde o primeiro dia." },
     ],
     outroLose: [
-      { who: "boss", text: "O Reino de Vidro permanece de pé. Você, por enquanto, não." },
-      { who: "miku", text: "Respira. Farma, compra, recruta — e volta com duas coroas suas também." },
+      { who: "boss", text: "O Reino de Vidro permanece de pé. Tu, por enquanto, não." },
+      { who: "miku", text: "Respira. Reúne moedas, alista, recruta — e volta com duas coroas tuas também." },
     ],
   },
   {
@@ -565,25 +572,25 @@ export const CHAPTERS: Chapter[] = [
     number: 6,
     title: "A Rainha Sombria",
     bossName: "Miku, a Rainha Sombria",
-    bossTitle: "A Chefinha Final · Força Total",
+    bossTitle: "Senhora da Mesa · Força Total",
     bossImage: "miku",
     intro: [
-      { who: "narrador", text: "O castelo negro acima das nuvens. Do outro lado da mesa, à luz de velas, uma coroa negra sobre o cabelinho roxo — e dois olhos brilhando atrás dos óculos vermelhos." },
-      { who: "miku", text: "Chegou até aqui, lindinho. Eu te guiei a viagem inteira pra esse momento. Senta. A mesa já tá posta 🕯" },
-      { who: "zack", text: "Miku... você virou a rainha do tabuleiro?" },
-      { who: "miku", text: "Sempre fui, Zack. Você é que precisou atravessar o reino inteiro pra sentar do outro lado da mesa 😏" },
-      { who: "zack", text: "Você disse que um dia eu podia te ganhar. Esse dia é hoje, Miku." },
-      { who: "miku", text: "Então prova. Meu exército inteiro, duas damas, força total — sem nível de dificuldade. Pode mandar bala 😎" },
-      { who: "zack", text: "Antes de começar... obrigado por ter me guiado até aqui, Miku." },
-      { who: "miku", text: "Não agradece ainda, lindinho. Primeiro sobrevive a mim ❤️" },
+      { who: "narrador", text: "O castelo negro acima das nuvens. Você senta-se à mesa de madeira e, do outro lado, à luz de velas, uma coroa negra sobre cabelos roxos — e dois olhos brilhando atrás de óculos vermelhos." },
+      { who: "miku", text: "Chegaste até aqui, lindinho. Guiei-te a viagem inteira para este momento. Senta-te. A mesa está posta e as velas, acesas." },
+      { who: "zack", text: "Miku... tu és a rainha deste tabuleiro?" },
+      { who: "miku", text: "Sempre fui, Zack. Tu é que precisaste atravessar o reino inteiro para sentar do outro lado da mesa." },
+      { who: "zack", text: "Disseste que um dia eu poderia vencer-te. Esse dia é hoje, Miku." },
+      { who: "miku", text: "Então prova-o. Meu exército inteiro, duas damas, força total — sem piedade e sem véu. Como tu dizes: pode mandar bala." },
+      { who: "zack", text: "Antes de começarmos... obrigado por me teres guiado até aqui, Miku." },
+      { who: "miku", text: "Não agradeças ainda, lindinho. Primeiro, sobrevive a mim." },
     ],
     outroWin: [
-      { who: "miku", text: "Xeque-mate... VOCÊ CONSEGUIU, ZACK! Eu sabia. Eu sempre soube." },
-      { who: "zack", text: "Eu falei que um dia eu ganhava de você ❤️" },
-      { who: "miku", text: "E ganhou no modo mais difícil que a gente já inventou, com um exército que você construiu peça a peça. O Set Lenda Roxa é seu, campeão." },
+      { who: "miku", text: "Xeque-mate... Conseguiste, Zack. Eu sabia. Eu sempre soube." },
+      { who: "zack", text: "Eu disse que um dia venceria você." },
+      { who: "miku", text: "E venceste da forma mais difícil que este reino conhece, com um exército que construíste peça a peça. O Manto da Lenda Roxa é teu, campeão." },
     ],
     outroLose: [
-      { who: "miku", text: "Ainda sou a chefinha 😎 Mas olha o exército que você construiu, Zack. O dia vai chegar — e eu vou estar aqui pra ver." },
+      { who: "miku", text: "Ainda sou a rainha desta mesa. Mas olha o exército que construíste, Zack. O teu dia vai chegar — e eu estarei aqui para vê-lo." },
     ],
   },
 ];
@@ -673,7 +680,7 @@ export const NODES: MapNode[] = [
   },
   {
     id: "corvo", kind: "loja", title: "Mercador Estranho", place: "Carroça na Beira da Trilha",
-    description: "Um vulto encapuzado surge da névoa com uma lamparina e uma mochila maior que ele. \"O que vai comprar, estranho? Tenho todas as peças... quanto mais apelona, mais cara. Heh heh heh.\"",
+    description: "Um vulto encapuzado surge da névoa com uma lamparina e uma mochila maior que ele. \"O que vai comprar, estranho? Tenho todas as peças... quanto mais poderosa, mais cara. Heh heh heh.\"",
     x: 51, y: 72, neighbors: ["viajante", "sentinela"], requires: "patrulha",
     shopStock: [
       { id: "corvo-1", type: 1, name: "Rui", title: "o Coletor de Dentes", rarity: "comum", level: 1, trait: "saqueador" },
@@ -801,7 +808,7 @@ export const NODES: MapNode[] = [
   },
   {
     id: "corte-negra", kind: "loja", title: "Corte Negra", place: "Mercado das Montanhas",
-    description: "Ele de novo, lamparina acesa na neve. \"O que vai comprar, estranho? Dama lendária é a mais apelona — e a mais cara. No máximo duas, a Lei é a Lei.\"",
+    description: "Ele de novo, lamparina acesa na neve. \"O que vai comprar, estranho? Dama lendária é a mais poderosa — e a mais cara. No máximo duas, a Lei é a Lei.\"",
     x: 52, y: 19, neighbors: ["guarda", "santuario"], requires: "rainha",
     shopStock: [
       { id: "corte-1", type: 5, name: "Valquíria", title: "a Escolhedora dos Mortos", rarity: "lendario", level: 5, trait: "furia" },
@@ -829,7 +836,7 @@ export const NODES: MapNode[] = [
   },
   {
     id: "eco", kind: "evento", title: "Eco da Miku", place: "Escadaria do Castelo Negro",
-    description: "Na escadaria, um eco da voz dela: \"Última chance de reforçar o exército, lindinho. Depois sou eu.\"",
+    description: "Na escadaria, um eco da voz dela: \"Última chance de reforçar o exército, lindinho. Depois, sou eu.\"",
     x: 41, y: 8, neighbors: ["desperta", "miku"], requires: "desperta",
     eventKind: "eco", region: 3,
   },
@@ -905,144 +912,144 @@ export const enemyBudget = (node: MapNode) =>
 /** Conversa ao chegar num nó: visual novel curtinha no painel do mapa. */
 export const NODE_DIALOGUES: Record<string, DialogueLine[]> = {
   inicio: [
-    { who: "narrador", text: "Uma fogueira, cinzas no vento e um tabuleiro de pedra fincado na terra." },
-    { who: "miku", text: "É aqui que começa, Zack. Rei e três companheiros contra um reino inteiro." },
-    { who: "zack", text: "E no fim da estrada, você me esperando no castelo negro." },
-    { who: "miku", text: "Isso. Mas o caminho tem desvios, lojas, tesouros e gente pra recrutar. Quem monta o exército é você 😎" },
+    { who: "narrador", text: "Você acorda com cinzas no vento e um tabuleiro de pedra fincado na terra. A viagem começa aqui." },
+    { who: "miku", text: "É aqui que começa, Zack. Um rei e três companheiros contra um reino inteiro." },
+    { who: "zack", text: "E no fim da estrada, você, esperando-me no castelo negro." },
+    { who: "miku", text: "Isso mesmo. Mas o caminho tem desvios, mercados, tesouros e gente para recrutar. Quem forma o exército és tu." },
   ],
   patrulha: [
-    { who: "narrador", text: "Cinzas se mexem na trilha. Servos cinzentos levantam lanças enferrujadas." },
+    { who: "narrador", text: "As cinzas se mexem na trilha. Servos cinzentos erguem lanças enferrujadas — e todos olham para você." },
     { who: "npc", name: "Rei Caído", text: "Nenhum rei passa pela minha trilha... nenhum..." },
-    { who: "miku", text: "Primeiro teste, lindinho. Eles também são poucos — rei e três servos. Justo, do nosso jeito." },
+    { who: "miku", text: "O primeiro teste, lindinho. Eles também são poucos — um rei e três servos. Justo, do nosso jeito." },
   ],
   viajante: [
-    { who: "npc", name: "Viajante Ferido", text: "Ei... ei, você. Não sou um fantasma, juro. Só estou... furado em alguns lugares." },
-    { who: "zack", text: "Calma, a gente ajuda. O que aconteceu com você?" },
-    { who: "npc", name: "Viajante Ferido", text: "A patrulha. Olha, eu sei lutar — me leva com você e eu pago a dívida no tabuleiro." },
-    { who: "miku", text: "Recrutar quem a gente encontra é metade da viagem, Zack. A outra metade é não morrer 😏" },
+    { who: "npc", name: "Viajante Ferido", text: "Ei... ei, tu. Não sou um fantasma, juro pelos deuses. Só estou... furado em alguns lugares." },
+    { who: "zack", text: "Calma. Nós ajudamos. O que te aconteceu?" },
+    { who: "npc", name: "Viajante Ferido", text: "A patrulha. Escuta: eu sei lutar. Leva-me contigo e pago a dívida no tabuleiro." },
+    { who: "miku", text: "Recrutar quem encontramos é metade da viagem, Zack. A outra metade é não morrer." },
   ],
   bosque: [
-    { who: "narrador", text: "Cordas velhas balançam de galhos mortos, sem vento nenhum." },
-    { who: "miku", text: "Desvio opcional, Zack: o Bosque dos Enforcados. Mais luta, mais espólio — e atalho direto pra ponte." },
-    { who: "zack", text: "Ou seja: pular a loja e chegar no boss mais forte. Tentador." },
+    { who: "narrador", text: "Cordas velhas balançam em galhos mortos, sem vento algum. Você sente os nós contarem histórias." },
+    { who: "miku", text: "Um desvio, Zack: o Bosque dos Enforcados. Mais luta, mais espólio — e um atalho direto para a ponte." },
+    { who: "zack", text: "Ou seja: saltar o mercado e chegar ao guardião mais forte. Tentador." },
     { who: "npc", name: "Rei dos Enforcados", text: "MAIS UM PRA COLEÇÃO..." },
   ],
   capela: [
-    { who: "narrador", text: "A capela não tem sino, nem porta, nem deus. Só um altar e silêncio." },
-    { who: "miku", text: "Reis antigos deixavam oferendas aqui antes de tentar a ponte. Adivinha quem nunca voltou pra buscar 👀" },
-    { who: "zack", text: "Então é espólio de guerra. Com todo respeito, majestades." },
+    { who: "narrador", text: "A capela não tem sino, nem porta, nem deus. Só um altar — e um silêncio que pesa." },
+    { who: "miku", text: "Reis antigos deixavam oferendas aqui antes de tentar a ponte. Adivinha quem nunca voltou para buscá-las." },
+    { who: "zack", text: "Então é espólio de guerra. Com todo o respeito, majestades." },
   ],
   corvo: [
     { who: "npc", name: "Mercador Estranho", text: "Heh heh heh... O que vai comprar, estranho?" },
-    { who: "zack", text: "Você vende... pessoas?" },
-    { who: "npc", name: "Mercador Estranho", text: "Vendo companheiros de guerra, estranho. Peão baratinho, dama apelona e cara. A Lei das Duas Coroas eu respeito — no máximo duas, heh." },
-    { who: "miku", text: "Ele aparece a viagem inteira, Zack. Melhor amigo do nosso bolso — e pior inimigo dele 🪙" },
+    { who: "zack", text: "Tu vendes... pessoas?" },
+    { who: "npc", name: "Mercador Estranho", text: "Vendo companheiros de guerra, estranho. Peão por poucos cobres, dama poderosa e cara. A Lei das Duas Coroas eu respeito — no máximo duas, heh." },
+    { who: "miku", text: "Ele aparece a viagem inteira, Zack. O melhor amigo da nossa bolsa — e o pior inimigo dela." },
   ],
   sentinela: [
-    { who: "narrador", text: "A ponte afundada range sobre água negra. Cristal violeta se levanta do outro lado." },
-    { who: "miku", text: "Primeiro boss, lindinho. Forma o exército com calma — posição inicial também é estratégia." },
+    { who: "narrador", text: "A ponte afundada range sobre a água negra. Do outro lado, o cristal violeta se ergue." },
+    { who: "miku", text: "O primeiro guardião, lindinho. Forma o exército com calma — a posição inicial também é estratégia." },
   ],
   lobos: [
-    { who: "narrador", text: "Olhos violeta na névoa. Os cavalos da matilha não fazem som nenhum." },
-    { who: "miku", text: "Pântano Violeta, Zack. Daqui o mapa abre: tesouro a leste, boss ao norte." },
+    { who: "narrador", text: "Olhos violeta na névoa. Os cavalos da matilha não fazem som algum." },
+    { who: "miku", text: "O Pântano Violeta, Zack. Daqui as estradas se abrem: tesouro a leste, o guardião ao norte." },
     { who: "zack", text: "Gosto quando o reino me dá escolha." },
   ],
   tesouro: [
-    { who: "narrador", text: "Correntes enferrujadas, madeira inchada — e um brilho dourado na fresta da tampa." },
-    { who: "miku", text: "Baú no pântano, clássico. Abre, Zack, antes que o pântano abra você 😏" },
+    { who: "narrador", text: "Correntes enferrujadas, madeira inchada — e um brilho dourado na fresta da tampa. Você já ouviu essa história." },
+    { who: "miku", text: "Um baú no pântano. Abre-o, Zack, antes que o pântano te abra." },
   ],
   guardiao: [
     { who: "narrador", text: "A névoa violeta engole o som dos cascos." },
-    { who: "miku", text: "Depois dele, duas estradas: as ruínas a oeste ou o Rio de Sangue a leste. As duas chegam em Cinzavale." },
+    { who: "miku", text: "Depois dele, duas estradas: as ruínas a oeste ou o Rio de Sangue a leste. Ambas chegam a Cinzavale." },
   ],
   fogueira: [
-    { who: "narrador", text: "Fogo violeta que não queima — só aquece e ensina." },
-    { who: "miku", text: "Lugar de descanso, Zack. Treina um companheiro ou o grupo todo. Sem pressa: o reino espera." },
-    { who: "zack", text: "Estranho como uma fogueira no meio do apocalipse é o lugar mais seguro do mapa." },
+    { who: "narrador", text: "Um fogo violeta que não queima — só aquece, e ensina." },
+    { who: "miku", text: "Um lugar de descanso, Zack. Treina um companheiro ou o grupo inteiro. Sem pressa: o reino sabe esperar." },
+    { who: "zack", text: "Estranho: uma fogueira no meio do fim do mundo é o lugar mais seguro destas terras." },
   ],
   culto: [
-    { who: "narrador", text: "Cânticos de ossos ecoam na catedral partida. Um bispo morto comanda a missa." },
+    { who: "narrador", text: "Cânticos de ossos ecoam na catedral partida. Um bispo morto comanda a missa — e a congregação olha para você." },
     { who: "npc", name: "Rei de Ossos", text: "O OLHO VÊ. O OLHO ESPERA. O OLHO TEM FOME." },
-    { who: "miku", text: "Eles rezam pro Vigia da Torre, o próximo boss. Derruba o culto e a cidade abre logo ali." },
+    { who: "miku", text: "Eles rezam para o Vigia da Torre, o próximo guardião. Derruba o culto e a cidade se abre logo ali." },
   ],
   rio: [
-    { who: "narrador", text: "A água corre vermelha entre pedras negras. Estandartes afogados marcam a margem." },
-    { who: "miku", text: "Rota alternativa, Zack: sem ruínas, sem culto — direto pra Cidade de Cinzavale. Mas a Guarda Afogada cobra pedágio em batalha." },
+    { who: "narrador", text: "A água corre vermelha entre pedras negras. Estandartes afogados marcam a margem, como avisos." },
+    { who: "miku", text: "Outra rota, Zack: sem ruínas, sem culto — direto para Cinzavale. Mas a Guarda Afogada cobra o pedágio em batalha." },
     { who: "npc", name: "Rei Afogado", text: "O RIO GUARDA QUEM TENTA ATRAVESSAR..." },
-    { who: "zack", text: "Então a gente atravessa lutando. Como sempre." },
+    { who: "zack", text: "Então atravessamos lutando. Como sempre." },
   ],
   mina: [
-    { who: "narrador", text: "Picaretas largadas, carrinhos cheios, e nenhum mineiro. A mina cavou fundo demais." },
-    { who: "miku", text: "Ouro de quem sumiu, Zack. Pega e não olha pro fundo do túnel. Sério. Não olha." },
+    { who: "narrador", text: "Picaretas largadas, carrinhos cheios e nenhum mineiro. A mina cavou fundo demais." },
+    { who: "miku", text: "Ouro de quem sumiu, Zack. Pega-o e não olhes para o fundo do túnel. A sério. Não olhes." },
   ],
   cidade: [
-    { who: "narrador", text: "Lanternas, muralhas de cinza e um mercado que nunca fecha: Cinzavale, a única cidade do reino." },
-    { who: "npc", name: "Mercador Estranho", text: "Ah, estranho... voltou. O que vai comprar? Tenho coisas raras à venda, heh heh." },
-    { who: "zack", text: "Você tem uma barraca em cada canto desse reino, né?" },
+    { who: "narrador", text: "Lanternas, muralhas de cinza e um mercado que nunca fecha: Cinzavale, a única cidade do reino. Você ouve sinos ao longe." },
+    { who: "npc", name: "Mercador Estranho", text: "Ah, estranho... voltaste. O que vai comprar? Tenho coisas raras à venda, heh heh." },
+    { who: "zack", text: "Tens uma barraca em cada canto deste reino, não tens?" },
     { who: "npc", name: "Mercador Estranho", text: "Negócios, estranho. Negócios." },
   ],
   altar: [
-    { who: "narrador", text: "Um altar esquecido com três oferendas possíveis — e um preço que ninguém escreveu." },
-    { who: "miku", text: "Escolha com consequência, Zack: poder, moedas ou um acólito livre no seu exército. Só dá pra levar um." },
+    { who: "narrador", text: "Um altar esquecido, três oferendas possíveis — e um preço que ninguém escreveu. Você sente que o altar também o avalia." },
+    { who: "miku", text: "Uma escolha com consequência, Zack: poder, moedas ou um acólito livre no teu exército. Só podes levar um." },
   ],
   ferreiro: [
     { who: "npc", name: "Mercador Estranho", text: "Estranho... o que vai comprar? Todas as peças, do peão à dama. Quanto mais apelona, mais cara. Heh heh." },
-    { who: "zack", text: "Agora você é ferreiro também?" },
+    { who: "zack", text: "Agora também és ferreiro?" },
     { who: "npc", name: "Mercador Estranho", text: "Sou o que o reino precisa, estranho." },
   ],
   vigia: [
-    { who: "narrador", text: "No topo da torre partida, um olho de fogo se abre." },
-    { who: "miku", text: "Ele revive peão de tempos em tempos, Zack. Não enrola: pressiona o rei dele." },
+    { who: "narrador", text: "No alto da torre partida, um olho de fogo se abre. Ele já sabe o teu nome." },
+    { who: "miku", text: "Ele ergue os peões caídos de tempos em tempos, Zack. Não prolongues: pressiona o rei dele." },
   ],
   "dama-palida": [
-    { who: "narrador", text: "Uma dama sem rei bloqueia a estrada do castelo. A corte dela não protege ninguém — ela caça." },
+    { who: "narrador", text: "Uma dama sem rei bloqueia a estrada do castelo. A corte dela não protege ninguém — ela caça. E hoje, caça você." },
     { who: "npc", name: "Dama Pálida", text: "Um rei andarilho... faz tempo que não coleciono uma coroa." },
-    { who: "miku", text: "Elite, Zack: recompensa grande e recruta ao vencer. Mas ela joga sério." },
+    { who: "miku", text: "Uma caçadora de elite, Zack: grande recompensa e um recruta ao venceres. Mas ela joga a sério." },
   ],
   prisioneiro: [
-    { who: "npc", name: "Prisioneiro da Corte", text: "Ei! Você aí, com cara de rei! A Corte me trancou aqui por saber demais..." },
+    { who: "npc", name: "Prisioneiro da Corte", text: "Ei! Tu aí, com cara de rei! A Corte trancou-me aqui por saber demais..." },
     { who: "zack", text: "Saber demais sobre o quê?" },
-    { who: "npc", name: "Prisioneiro da Corte", text: "Sobre como derrubar a Rainha. Me solta e eu luto do seu lado — com gosto." },
-    { who: "miku", text: "Inimigo do meu inimigo, Zack. E ele vem forte, pelo que ouvi." },
+    { who: "npc", name: "Prisioneiro da Corte", text: "Sobre como derrubar a Rainha. Solta-me e luto ao teu lado — com gosto." },
+    { who: "miku", text: "O inimigo do meu inimigo, Zack. E ele vem forte, pelo que ouvi dizer." },
   ],
   rainha: [
-    { who: "narrador", text: "O castelo vermelho se ergue sobre o rio negro. Veludo, vidro e sangue seco." },
-    { who: "miku", text: "A Rainha Carmesim, lindinho. Depois dela o mapa abre de novo: guarda e mercado ao norte, ou a Passagem dos Ossos a leste." },
+    { who: "narrador", text: "O castelo vermelho se ergue sobre o rio negro. Veludo, vidro e sangue seco — você já conhece esse cheiro." },
+    { who: "miku", text: "A Rainha Carmesim, lindinho. Depois dela, as estradas se abrem outra vez: a guarda e o mercado ao norte, ou a Passagem dos Ossos a leste." },
   ],
   guarda: [
-    { who: "narrador", text: "Duas torres de vidro negro guardam a subida das montanhas." },
-    { who: "miku", text: "Exército quase completo do lado deles, Zack. O seu também devia estar — comprou a segunda dama?" },
+    { who: "narrador", text: "Duas torres de vidro negro guardam a subida das montanhas. O vento aqui cheira a neve e a guerra." },
+    { who: "miku", text: "O exército deles está quase completo, Zack. O teu também devia estar — já alistaste a segunda dama?" },
   ],
   "corte-negra": [
-    { who: "npc", name: "Mercador Estranho", text: "O que vai comprar, estranho? Dama lendária é a mais apelona — e a mais cara. No máximo duas, a Lei é a Lei." },
-    { who: "miku", text: "Última loja antes de mim, Zack. Gasta com sabedoria... ou gasta tudo, eu deixo 😏" },
+    { who: "npc", name: "Mercador Estranho", text: "O que vai comprar, estranho? Dama lendária é a mais poderosa — e a mais cara. No máximo duas, a Lei é a Lei." },
+    { who: "miku", text: "O último mercado antes de mim, Zack. Gasta com sabedoria... ou gasta tudo. Eu deixo." },
   ],
   santuario: [
-    { who: "narrador", text: "Velas acesas por reis que não voltaram tremulam sem vento." },
-    { who: "miku", text: "Último descanso antes do vidro negro. Treina quem vai carregar a batalha, lindinho." },
+    { who: "narrador", text: "Velas acesas por reis que não voltaram tremulam sem vento algum. Uma delas parece esperar por você." },
+    { who: "miku", text: "O último descanso antes do vidro negro. Treina quem vai carregar a batalha, lindinho." },
   ],
   passagem: [
-    { who: "narrador", text: "Ossos de exércitos inteiros pavimentam a passagem entre os picos." },
-    { who: "miku", text: "Atalho brutal, Zack: pula a guarda e o mercado, mas o exército daqui é elite de verdade." },
+    { who: "narrador", text: "Ossos de exércitos inteiros pavimentam a passagem entre os picos. Você pisa com cuidado — por respeito, ou por superstição." },
+    { who: "miku", text: "Um atalho brutal, Zack: salta a guarda e o mercado, mas o exército daqui é de elite, de verdade." },
     { who: "npc", name: "Rei dos Ossos Antigos", text: "TODOS QUE PASSAM, FICAM. É A REGRA DA PASSAGEM." },
-    { who: "zack", text: "Regras foram feitas pra serem quebradas. Bora." },
+    { who: "zack", text: "Regras foram feitas para serem quebradas. Vamos." },
   ],
   cripta: [
-    { who: "narrador", text: "Tumbas de reis andarilhos. Numa delas, uma coroa igual à sua." },
-    { who: "miku", text: "Descansa, Zack. Eles tentaram o mesmo caminho — a gente termina por eles." },
+    { who: "narrador", text: "Tumbas de reis andarilhos. Numa delas, uma coroa igual à sua. Você não gosta do que isso sugere." },
+    { who: "miku", text: "Descansa, Zack. Eles tentaram o mesmo caminho — nós terminamos por eles." },
   ],
   desperta: [
-    { who: "narrador", text: "O vidro negro reflete todas as batalhas já lutadas. Num reflexo, você levanta uma coroa." },
-    { who: "miku", text: "Duas damas do lado dela, Zack. O teto da Lei. Traz as suas e combina as skills." },
+    { who: "narrador", text: "O vidro negro reflete todas as batalhas já lutadas. Num dos reflexos, você ergue uma coroa." },
+    { who: "miku", text: "Duas damas do lado dela, Zack — o teto da Lei. Traz as tuas e combina as dádivas." },
   ],
   eco: [
-    { who: "npc", name: "Eco da Miku", text: "Última chance de reforçar o exército, lindinho. Depois sou eu." },
-    { who: "zack", text: "Você tá me ajudando a te vencer, Miku?" },
-    { who: "npc", name: "Eco da Miku", text: "Tô te ajudando a chegar lá. Vencer... isso é com você 😎" },
+    { who: "npc", name: "Eco da Miku", text: "Última chance de reforçar o exército, lindinho. Depois, sou eu." },
+    { who: "zack", text: "Estás a ajudar-me a vencer-te, Miku?" },
+    { who: "npc", name: "Eco da Miku", text: "Estou a ajudar-te a chegar lá. Vencer... isso é contigo." },
   ],
   miku: [
-    { who: "narrador", text: "O castelo negro acima das nuvens. Velas acesas, uma mesa de madeira — e do outro lado, a Rainha Sombria ajeita a coroa negra." },
-    { who: "miku", text: "Chegou, Zack. Senta à mesa: exército inteiro, duas damas, força total. Pode mandar bala 😎" },
+    { who: "narrador", text: "O castelo negro acima das nuvens. Velas acesas, uma mesa de madeira — e do outro lado, a Rainha Sombria ajeita a coroa negra. Ela esperou por você." },
+    { who: "miku", text: "Chegaste, Zack. Senta-te à mesa: exército inteiro, duas damas, força total. Sem piedade — como pediste." },
   ],
 };
 
@@ -1054,52 +1061,52 @@ export const nodeDialogue = (nodeId: string): DialogueLine[] =>
 /** Provocações do comandante inimigo conforme a batalha anda. */
 export const BATTLE_TAUNTS: Record<string, string[]> = {
   abertura: [
-    "Forme suas linhas, Rei Andarilho. O tabuleiro não perdoa.",
-    "Seu exército é pequeno. O cemitério daqui é grande.",
-    "Venha. A Lei das Duas Coroas protege você de mim... só um pouco.",
+    "Forma as tuas linhas, Rei Andarilho. O tabuleiro não perdoa.",
+    "Teu exército é pequeno. O cemitério daqui é grande.",
+    "Vem. A Lei das Duas Coroas protege-te de mim... só um pouco.",
   ],
   capturou: [
-    "Um a menos pra você. Continue doando peças.",
-    "Obrigado pela oferenda, andarilho.",
-    "Sua linha está rachando. Eu ouço daqui.",
+    "Um a menos para ti. Continua a doar peças.",
+    "Agradeço a oferenda, andarilho.",
+    "A tua linha está a rachar. Ouço daqui.",
   ],
   perdeu: [
     "Impressionante... mas um lance não vence uma guerra.",
-    "Você ousa? Pague o preço, então.",
+    "Ousas? Paga o preço, então.",
     "Hmm. O andarilho aprendeu a morder.",
   ],
   xeque: [
     "XEQUE. Corre com esse rei, andarilho!",
-    "Seu rei está na mira. Respira... e erra.",
+    "O teu rei está na mira. Respira... e erra.",
   ],
   xequeSofrido: [
-    "Xeque em mim? Atrevido. Gostei — vou te punir por isso.",
-    "Meu rei recua, mas meu exército não.",
+    "Xeque em mim? Atrevido. Gostei — e vou punir-te por isso.",
+    "O meu rei recua. O meu exército, não.",
   ],
   fimVitoria: [
-    "Derrotado... por um andarilho. O reino vai ouvir falar de você.",
-    "A coroa... é sua. Por enquanto.",
+    "Derrotado... por um andarilho. O reino vai ouvir falar de ti.",
+    "A coroa... é tua. Por enquanto.",
   ],
   fimDerrota: [
-    "O tabuleiro sombrio continua meu. Volte maior, andarilho.",
-    "Levante, recrute, compre — e tente de novo.",
+    "O tabuleiro sombrio continua meu. Volta maior, andarilho.",
+    "Levanta-te, recruta, alista — e tenta outra vez.",
   ],
   mikuAbertura: [
-    "Pronto, lindinho? Eu não vou aliviar nem um lance 😎",
-    "Você construiu esse exército peça a peça. Agora prova que ele aguenta a chefinha.",
+    "Pronto, lindinho? Não vou aliviar nem um lance.",
+    "Construíste esse exército peça a peça. Agora prova que ele aguenta a rainha.",
   ],
   mikuCapturou: [
-    "Essa peça aí agora é minha 😈",
-    "Obrigada pelo presente, Zack!",
+    "Essa peça, agora, é minha.",
+    "Obrigada pelo presente, Zack.",
   ],
   mikuPerdeu: [
-    "Opa. Esse lance foi bom mesmo, respeito 👏",
-    "Tá jogando sério hoje, hein. Gostei.",
+    "Esse lance foi bom, Zack. Tens o meu respeito.",
+    "Estás a jogar a sério hoje. Gostei.",
   ],
-  mikuXeque: ["Xeque! Corre com esse rei, Zack 👑"],
-  mikuXequeSofrido: ["Xeque em mim?! Tá, tá... você evoluiu, lindinho 😏"],
-  mikuVitoria: ["Xeque-mate... VOCÊ CONSEGUIU, ZACK! Eu sabia. Eu sempre soube ❤️"],
-  mikuDerrota: ["Ainda sou a chefinha 😎 Mas olha o exército que você construiu. O dia vai chegar."],
+  mikuXeque: ["Xeque. Corre com esse rei, Zack."],
+  mikuXequeSofrido: ["Xeque em mim? Está bem... evoluíste, lindinho."],
+  mikuVitoria: ["Xeque-mate... Conseguiste, Zack. Eu sabia. Eu sempre soube."],
+  mikuDerrota: ["Ainda sou a rainha desta mesa. Mas olha o exército que construíste — o teu dia vai chegar."],
 };
 
 // ---------- Relíquias (passivas permanentes, draft 1 de 3) ----------
@@ -1171,8 +1178,8 @@ export const MISSIONS: Mission[] = [
   { id: "exercito-6", title: "Bando formado", description: "Tenha 6 personagens no exército.", rewardCoins: 80 },
   { id: "exercito-10", title: "Legião sombria", description: "Tenha 10 personagens no exército.", rewardItem: "eco-frasco" },
   { id: "duas-coroas", title: "Lei das Duas Coroas", description: "Tenha 2 damas no exército.", rewardCoins: 150 },
-  { id: "boss-1", title: "Derrubou o primeiro", description: "Vença o primeiro boss (Sentinela Prisma).", rewardItem: "fumaca" },
-  { id: "boss-3", title: "Metade do reino", description: "Vença 3 bosses.", rewardCoins: 200 },
+  { id: "boss-1", title: "Derrubou o primeiro", description: "Derrube o primeiro guardião (Sentinela Prisma).", rewardItem: "fumaca" },
+  { id: "boss-3", title: "Metade do reino", description: "Derrube 3 guardiões do reino.", rewardCoins: 200 },
   { id: "nivel-5", title: "Rei experiente", description: "Alcance o nível 5.", rewardCoins: 150 },
   { id: "lendario", title: "Lenda viva", description: "Recrute ou compre um personagem lendário.", rewardItem: "raio" },
   { id: "reliquias-3", title: "Colecionador da cabana", description: "Colete 3 relíquias.", rewardCoins: 200 },

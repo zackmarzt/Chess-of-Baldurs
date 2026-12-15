@@ -4,6 +4,15 @@ export interface Answer {
   label: string;
   lines: DialogueLine[];
   ending?: "coro" | "silencio";
+  /** Etiqueta à la Baldur's Gate: [Rei], [Compassivo]... (sem colchetes). */
+  tag?: string;
+  /** Teste de perícia com d20; falhar leva a failLines, não a um beco. */
+  check?: { skill: string; dc: number };
+  failLines?: DialogueLine[];
+  /** Quem aprova (ou desaprova) esta escolha: miku, bruna, ivo... */
+  approval?: Record<string, number>;
+  /** O que a escolha confessa: compaixao, astucia, ousadia, ganancia. */
+  virtue?: string;
 }
 export interface Place {
   id: string;
@@ -52,11 +61,14 @@ export const districts: Partial<Record<string, District>> = {
           ),
           z("E aí?"),
           ivo("Lembrei do gosto da comida da minha mãe. O problema é que ela nunca cozinhou na vida."),
-          m("O caldo ainda tá quente, Zack. O que você faz?"),
+          m("O caldo ainda está quente, Zack. O que fazes?"),
         ],
         answers: [
           {
-            label: "Puxo um banco pra visita.",
+            label: "Puxo um banco para a visita.",
+            tag: "Compassivo",
+            virtue: "compaixao",
+            approval: { ivo: 2, miku: 1 },
             lines: [
               n("O banco afunda um palmo na terra. Do outro lado da fogueira, alguém sopra a sopa."),
               ivo("Foi assim que meu pai me ensinou a receber gente. Até os que a gente não vê."),
@@ -64,9 +76,17 @@ export const districts: Partial<Record<string, District>> = {
           },
           {
             label: "Examino o fundo da tigela.",
+            tag: "Intuição",
+            check: { skill: "Intuição", dc: 10 },
+            virtue: "astucia",
+            approval: { miku: 1 },
+            failLines: [
+              n("O esmalte está gasto demais. Se houve letras ali, a sopa de anos as apagou."),
+              ivo("Da última vez que alguém olhou assim pra tigela, ela olhou de volta."),
+            ],
             lines: [
               n("Há uma inscrição sob o esmalte. O PAVIO TORTO. CINZAVALE."),
-              m("Se a taverna entrega até aqui, quero conhecer o entregador."),
+              m("Se a taverna entrega até aqui, quero conhecer quem faz a entrega."),
             ],
           },
         ],
@@ -78,10 +98,10 @@ export const districts: Partial<Record<string, District>> = {
         lines: [
           n("Uma tira de linho prende a entrada. Ivo a solta e revela um tabuleiro riscado no chão."),
           ivo("Antes de aceitar uma coroa, tem que aprender o nome de quem tá na frente dela."),
-          z("Tá falando do peão?"),
-          ivo("Tô falando de mim. Quando acabar a guerra, quero abrir uma padaria."),
+          z("Estás a falar do peão?"),
+          ivo("Estou a falar de mim. Quando a guerra acabar, quero abrir uma padaria."),
           m(
-            "Guarda essa, Zack. Se ele te oferecer pão de ontem, é porque a gente conseguiu chegar até amanhã.",
+            "Guarda isso, Zack. Se ele te oferecer pão de ontem, é porque conseguimos chegar ao amanhã.",
           ),
         ],
       },
@@ -91,9 +111,9 @@ export const districts: Partial<Record<string, District>> = {
         hint: "O sino distante",
         lines: [
           n("Sete badaladas vêm do norte. A última vibra nos seus dentes."),
-          z("Tem uma igreja na floresta?"),
+          z("Há uma igreja na floresta?"),
           ivo("Tem uma capela. Roubaram o sino antes de eu nascer."),
-          m("Em Cinzavale, tem um sino que toca sem corda. Pergunta por ele quando chegar lá."),
+          m("Em Cinzavale há um sino que toca sem corda. Pergunta por ele quando chegares lá."),
         ],
       },
     ],
@@ -116,6 +136,9 @@ export const districts: Partial<Record<string, District>> = {
         answers: [
           {
             label: "Rolo o dado.",
+            tag: "Ousado",
+            virtue: "ousadia",
+            approval: { mercador: 1, miku: 1 },
             lines: [
               n("Vinte. O mercador fecha o sorriso com a mão."),
               mercador(
@@ -124,7 +147,15 @@ export const districts: Partial<Record<string, District>> = {
             ],
           },
           {
-            label: "Quero ver as faces.",
+            label: "Quero ver as faces do dado.",
+            tag: "Astúcia",
+            check: { skill: "Astúcia", dc: 11 },
+            virtue: "astucia",
+            approval: { miku: 2, mercador: 1 },
+            failLines: [
+              n("O mercador fecha a mão sobre o dado com uma rapidez de quem já fez isso mil vezes."),
+              mercador("Curiosidade sem permissão, estranho, é só outra forma de aposta."),
+            ],
             lines: [
               n("Dezenove faces têm o número um. Na última, alguém gravou um olho."),
               mercador("Heh. O primeiro rei que olha antes de jogar. Você vai longe."),
@@ -138,9 +169,9 @@ export const districts: Partial<Record<string, District>> = {
         hint: "Cartas sem remetente",
         lines: [
           n("Um corvo pousa no seu ombro. Traz no bico um envelope remendado sete vezes."),
-          z("Tá endereçado a uma tal de Bruna. Por que não entregou?"),
+          z("Está endereçado a uma tal de Bruna. Por que não entregou?"),
           mercador("Já entregou. Ela lê, dobra e manda de volta. O bicho se afeiçoou à viagem."),
-          m("Na próxima dobra o papel rasga. Espero que ela diga logo o que precisa dizer."),
+          m("Na próxima dobra, o papel rasga. Espero que ela diga logo o que precisa dizer."),
         ],
       },
       {
@@ -149,11 +180,39 @@ export const districts: Partial<Record<string, District>> = {
         hint: "O preço da travessia",
         lines: [
           sal("A balsa só cruza quando o rio lembra onde fica a outra margem."),
-          z("Há quanto tempo tá aqui?"),
+          z("Há quanto tempo estás aqui?"),
           sal(
             "Três anos. Antes carregava bronze de uma capela até Cinzavale. Numa dessas viagens, a carga começou a cantar.",
           ),
           n("Sal mostra as palmas. Duas notas musicais estão marcadas a fogo na pele."),
+          m("Pergunta-lhe pela carga que cantava, Zack. Com jeito."),
+        ],
+        answers: [
+          {
+            label: "Peço que conte da carga que cantava.",
+            tag: "Persuasão",
+            check: { skill: "Persuasão", dc: 12 },
+            virtue: "astucia",
+            approval: { sal: 2 },
+            lines: [
+              sal("Era o bronze de um sino. No meio do rio, ele começou a cantar a nota que faltava na torre. Eu remei de olhos fechados, guiada pelo som."),
+              n("Ela fecha as palmas. As duas notas marcadas a fogo parecem responder uma à outra."),
+            ],
+            failLines: [
+              sal("Há histórias que só se contam com o rio calmo, majestade. Hoje ele não está."),
+              n("Sal volta ao remo. O assunto, como a balsa, fica encalhado."),
+            ],
+          },
+          {
+            label: "Deixo moedas pela travessia que não houve.",
+            tag: "Compassivo",
+            virtue: "compaixao",
+            approval: { sal: 2, miku: 1 },
+            lines: [
+              sal("Pagar por uma travessia que não fiz? És o primeiro rei que me deve sem ter atravessado."),
+              n("Ela guarda as moedas no bolso do avental e, pela primeira vez, sorri para a outra margem."),
+            ],
+          },
         ],
       },
     ],
@@ -171,10 +230,10 @@ export const districts: Partial<Record<string, District>> = {
           n(
             "Uma halfling de avental azul escala um banquinho e escreve o prato do dia. O giz continua sozinho depois que ela larga a lousa.",
           ),
-          bruna("Se veio atrás de sopa, senta. Se veio exorcizar a lousa, pode dar meia-volta."),
+          bruna("Se vieste atrás de sopa, senta. Se vieste exorcizar a lousa, podes dar meia-volta."),
           z("Ela escreveu “mais sal”."),
           bruna(
-            "Minha irmã fazia isso. Até no meu bolo de mel. Um dia subiu pra tocar o sino durante a enchente. Voltou só a mania de corrigir minha cozinha.",
+            "Minha irmã fazia isso. Até no meu bolo de mel. Um dia subiu para tocar o sino durante a enchente. Voltou só a mania de corrigir a minha cozinha.",
           ),
           z("Como ela se chamava?"),
           bruna("Lia. Faz oito anos que ninguém me pergunta isso."),
@@ -182,6 +241,14 @@ export const districts: Partial<Record<string, District>> = {
         answers: [
           {
             label: "Escrevo “quanto sal?” na lousa.",
+            tag: "Persuasão",
+            check: { skill: "Persuasão", dc: 10 },
+            virtue: "compaixao",
+            approval: { bruna: 3, miku: 1 },
+            failLines: [
+              n("O giz hesita. Escreve, devagar: “sal demais, seu animal.”"),
+              bruna("É ela. Pelos deuses, é ela mesmo — e continua sem papas na língua."),
+            ],
             lines: [
               n("O giz se ergue. “Uma pitada, seu animal.”"),
               bruna("É ela. Pelos deuses, é ela mesmo."),
@@ -189,6 +256,9 @@ export const districts: Partial<Record<string, District>> = {
           },
           {
             label: "Pergunto pela oitava tigela.",
+            tag: "Compassivo",
+            virtue: "compaixao",
+            approval: { bruna: 2 },
             lines: [
               bruna("Eu encho toda noite. De manhã a tigela volta limpa, cheirando a lenha."),
               z("Acho que sei onde ela janta."),
@@ -208,7 +278,7 @@ export const districts: Partial<Record<string, District>> = {
           tal(
             "Durante a enchente a ponte cedeu. Os sinos avisaram a margem sul. Do outro lado ninguém ouviu.",
           ),
-          z("Tem uma linha raspada aqui."),
+          z("Há uma linha raspada aqui."),
           tal(
             "Uma moça emprestou a voz ao oitavo sino. O encantamento gravou no bronze a última voz que ouviu. A cidade inteira acordou.",
           ),
@@ -216,6 +286,32 @@ export const districts: Partial<Record<string, District>> = {
           tal(
             "Ela mesma pediu. Achava que iam erguer uma estátua. Nunca imaginou que iam esquecer de soltá-la.",
           ),
+        ],
+        answers: [
+          {
+            label: "Leio o registro contra a luz da vela.",
+            tag: "História",
+            check: { skill: "História", dc: 12 },
+            virtue: "astucia",
+            approval: { tal: 2, miku: 1 },
+            lines: [
+              n("Sob a rasura, as letras azuis desenham um nome e uma data: a noite da cheia, oito anos atrás."),
+              tal("Majestade... em quarenta anos, ninguém leu isso sem que eu mostrasse. O arquivo agradece."),
+            ],
+            failLines: [
+              n("A chama treme e as letras se apagam antes de formarem sentido."),
+              tal("O papel é tímido com estranhos. Não leves a mal, majestade."),
+            ],
+          },
+          {
+            label: "Pergunto quem raspou o nome.",
+            tag: "Rei",
+            virtue: "ousadia",
+            approval: { tal: 1 },
+            lines: [
+              tal("A própria mão dela, com a minha pena. Eu segurei a vela. É a única página de que me envergonho neste arquivo."),
+            ],
+          },
         ],
       },
       {
@@ -225,8 +321,8 @@ export const districts: Partial<Record<string, District>> = {
         clue: "Inverta a bênção no campanário.",
         lines: [
           n("Uma clériga anã enxuga o chão. Cada gota escorre de volta para a pia de pedra."),
-          luz("Se veio pedir milagre, segura o balde. Já tenho um sobrando."),
-          z("Dá pra desfazer um empréstimo de voz?"),
+          luz("Se vieste pedir milagre, segura o balde. Já tenho um sobrando."),
+          z("É possível desfazer um empréstimo de voz?"),
           luz(
             "Suba ao campanário e diga o nome de quem a emprestou. Depois inverta a bênção. Em vez de “que a torre te guarde”...",
           ),
@@ -240,7 +336,7 @@ export const districts: Partial<Record<string, District>> = {
         hint: "Uma testemunha da cheia",
         lines: [
           sal(
-            "Tá vendo a marca no alto da janela? A água chegou ali. Eu botei seis famílias num barco de quatro lugares.",
+            "Estás a ver a marca no alto da janela? A água chegou ali. Botei seis famílias num barco de quatro lugares.",
           ),
           z("Como conseguiu?"),
           sal(
@@ -254,12 +350,12 @@ export const districts: Partial<Record<string, District>> = {
         title: "Guilda dos Cartógrafos",
         hint: "A rua que se move",
         lines: [
-          tal("Preciso de um parecer real. Uma rua ainda é pública se aparece só na cozinha da Bruna?"),
+          tal("Preciso de um parecer real. Uma rua ainda é pública se só aparece na cozinha da Bruna?"),
           z("E onde ela termina?"),
           tal(
             "Numa fogueira ao sul da floresta. Procurei a entrada com uma bússola, um mago e três cães.",
           ),
-          z("Tentou levar uma tigela de sopa?"),
+          z("Tentaste levar uma tigela de sopa?"),
           n(
             "Tal molha a pena. Pela primeira vez em quarenta anos, registra uma receita no atlas municipal.",
           ),
@@ -280,15 +376,18 @@ export const districts: Partial<Record<string, District>> = {
           lia("Bruna ainda põe mel demais no bolo?"),
           z("Você pode perguntar pessoalmente."),
           lia("Posso. Mas quando o rio subir, quem vai acordar a outra margem?"),
-          m("Na praça tem gente saindo de casa. Estão esperando uma palavra sua, Zack."),
+          m("Na praça, o povo sai de casa. Esperam uma palavra tua, Zack."),
         ],
         answers: [
           {
             label: "Peço à cidade que divida a vigília.",
+            tag: "Rei",
             ending: "coro",
+            virtue: "compaixao",
+            approval: { lia: 3, bruna: 2, miku: 2 },
             lines: [
               z(
-                "Cada casa fica com uma noite. Quando a água subir, batam panelas, cantem, façam barulho.",
+                "Cada casa fica com uma noite. Quando a água subir, batam panelas, cantem, façam barulho. Que nenhuma margem durma sozinha outra vez.",
               ),
               n(
                 "Bruna ergue a concha. Do cais respondem dois remos, depois os martelos da forja. O chão treme.",
@@ -301,9 +400,12 @@ export const districts: Partial<Record<string, District>> = {
           },
           {
             label: "Deixo Lia escolher o destino do sino.",
+            tag: "Rei",
             ending: "silencio",
+            virtue: "compaixao",
+            approval: { lia: 3, miku: 1, sal: 2 },
             lines: [
-              z("O bronze te deve oito anos. O que você quer fazer com ele?"),
+              z("O bronze deve-te oito anos. O que queres fazer com ele?"),
               lia("Derreter. Fazer uma boia pra cada barco. E uma panela decente pra minha irmã."),
               n(
                 "A primeira lasca cai em silêncio. Lá embaixo, Sal já desenha um sistema de boias e cordas que vai de janela em janela.",
@@ -324,10 +426,10 @@ export const districts: Partial<Record<string, District>> = {
         title: "Oficina de Orin",
         hint: "Uma peça fora do jogo",
         lines: [
-          orin("Coloca a mão aqui. Sente a vibração? É a cidade trabalhando."),
+          orin("Põe a mão aqui. Sentes a vibração? É a cidade a trabalhar."),
           z("E esse peão de bronze?"),
           orin("Encomenda da Bruna. Quer uma peça que possa andar pra trás."),
-          z("Isso muda as regras."),
+          z("Isso muda as regras do jogo."),
           orin("É um puxador de gaveta, majestade."),
         ],
       },
@@ -372,12 +474,39 @@ export const districts: Partial<Record<string, District>> = {
         hint: "O outro lado da mesa",
         lines: [
           n("Seu reflexo move uma peça antes de você. Do outro lado do vidro, uma mão espera."),
-          z("Quantas vezes você já jogou essa partida, Miku?"),
-          m("Na cabeça? Tantas que já perdi a conta. Sempre chego na mesma posição."),
+          z("Quantas vezes já jogaste esta partida, Miku?"),
+          m("Na cabeça? Tantas que perdi a conta. Chego sempre à mesma posição."),
           z("Qual?"),
           m(
-            "A primeira. Você senta, eu te ofereço chá e por alguns segundos nenhum dos dois precisa perder.",
+            "A primeira. Tu sentas-te, eu ofereço-te chá e, por alguns segundos, nenhum de nós precisa perder.",
           ),
+        ],
+        answers: [
+          {
+            label: "Toco o espelho onde a mão espera.",
+            tag: "Intuição",
+            check: { skill: "Intuição", dc: 13 },
+            virtue: "ousadia",
+            approval: { miku: 2 },
+            lines: [
+              n("O vidro está morno. Por um instante, você vê a mesa de cima: duas coroas, uma vela, e nenhuma peça caída."),
+              m("Viste? É a posição que eu guardo. Não a estragues ganhando depressa demais, lindinho."),
+            ],
+            failLines: [
+              n("O reflexo recolhe a mão antes do teu toque. O vidro volta a ser só vidro."),
+              m("Ele é tímido. Como certa rainha que conheço."),
+            ],
+          },
+          {
+            label: "Afasto-me do vidro.",
+            tag: "Astuto",
+            virtue: "astucia",
+            approval: { miku: 1 },
+            lines: [
+              n("Você dá um passo atrás. No espelho, o outro Zack demora um segundo a mais para fazer o mesmo."),
+              m("Boa escolha. Nem toda porta se abre porque tem maçaneta."),
+            ],
+          },
         ],
       },
       {
@@ -386,8 +515,8 @@ export const districts: Partial<Record<string, District>> = {
         hint: "Uma luz no vale",
         lines: [
           n("Daqui as janelas de Cinzavale parecem casas de um tabuleiro. Uma delas pisca duas vezes."),
-          z("Acho que alguém tá acenando."),
-          m("Então acena de volta, majestade. Imagina escalar tudo isso pra virar um rei mal-educado."),
+          z("Acho que alguém está a acenar."),
+          m("Então acena de volta, majestade. Imagina escalar tudo isto para virares um rei mal-educado."),
           n("Você ergue a lanterna. Uma a uma, as luzes da cidade respondem."),
         ],
       },
@@ -396,10 +525,31 @@ export const districts: Partial<Record<string, District>> = {
         title: "Cozinha da Corte",
         hint: "O último pedido",
         lines: [
-          mercador("Hoje eu não vendo nada. A rainha encomendou dois chás e só me deu uma xícara."),
-          z("Pode usar a minha caneca de viagem."),
+          mercador("Hoje não vendo nada. A rainha encomendou dois chás e só me deu uma xícara."),
+          z("Podes usar a minha caneca de viagem."),
           mercador("Amassada, com fuligem no fundo e um rei gravado a faca. Vale uma fortuna."),
-          m("Nem pensa em vender essa caneca. Eu quero ver até onde ela chega."),
+          m("Nem penses em vender essa caneca. Quero ver até onde ela chega."),
+        ],
+        answers: [
+          {
+            label: "Entrego a caneca para o chá dela.",
+            tag: "Compassivo",
+            virtue: "compaixao",
+            approval: { miku: 2, mercador: 1 },
+            lines: [
+              n("O mercador serve os dois chás sem dizer palavra. Um deles, você percebe, não era para você."),
+              m("Amassada, com fuligem no fundo... e agora com chá da rainha. Essa caneca já viu mais reino que muito cavaleiro."),
+            ],
+          },
+          {
+            label: "Guardo a caneca. Ela ainda tem estrada.",
+            tag: "Rei",
+            virtue: "ousadia",
+            approval: { miku: 1 },
+            lines: [
+              mercador("Heh. Um rei que sabe o que não se vende. A rainha escolheu bem o adversário."),
+            ],
+          },
         ],
       },
     ],
@@ -423,7 +573,7 @@ export function aftermath(id: string, flags: string[]): DialogueLine[] {
     return [
       orin(
         ending === "coro"
-          ? "Tô afinando as bigornas pro ensaio de quinta. Não ri. É uma responsabilidade danada."
+          ? "Estou a afinar as bigornas para o ensaio de quinta. Não rias. É uma responsabilidade danada."
           : "Já fiz trinta boias do velho sino. Sobrou bronze pra uma panela. Não conta pra Bruna.",
       ),
     ];

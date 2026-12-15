@@ -17,7 +17,25 @@ import arenaImg from "./assets/campo-batalha.webp";
 import guardiaoImg from "./assets/guardiao-violeta.webp";
 import rainhaImg from "./assets/rainha-carmesim.webp";
 import { Storybook } from "./Storybook";
-import { districts } from "./chronicles";
+import { districts, type Answer } from "./chronicles";
+import {
+  APPROVAL_NAMES,
+  CLASS_LABEL,
+  DEEDS,
+  VIRTUE_LABEL,
+  applyApproval,
+  approvalLabel,
+  checkModifier,
+  epithetFor,
+  favoriteClass,
+  narratorGreeting,
+  realmSays,
+  recordDeeds,
+  sanitizeSaga,
+  tendencyFor,
+  type Saga,
+  type SagaView,
+} from "./saga";
 import { CampaignMap } from "./CampaignMap";
 import mercadorImg from "./assets/mercador.webp";
 import retratoPeao from "./assets/retrato-peao.webp";
@@ -177,6 +195,9 @@ interface RewardSummary {
   firstClear: boolean;
   charGains: Array<{ name: string; xp: number; levelUp: number | null }>;
   recruit: boolean;
+  /** Feitos que esta batalha registrou na crônica do jogador. */
+  deeds: Array<{ title: string; chronicle: string }>;
+  epithet: string;
 }
 
 interface Battle {
@@ -217,7 +238,7 @@ interface Battle {
   bossEnraged: boolean;
 }
 
-type View = "map" | "army" | "shop" | "story" | "deploy" | "battle";
+type View = "map" | "army" | "shop" | "cronica" | "story" | "deploy" | "battle";
 
 
 const BATTLE_KEY = "xadrez-rpg-batalha-v2";
@@ -414,6 +435,7 @@ function sanitizeProgress(p: RpgProgress): RpgProgress {
     items,
     missions,
     ascension,
+    saga: sanitizeSaga(p.saga),
     map: {
       currentNode: NODES.some((n) => n.id === map.currentNode) ? map.currentNode : "inicio",
       cleared,
@@ -505,6 +527,7 @@ export function RpgMode() {
   const [confirmReset, setConfirmReset] = useState(false);
   const [sellConfirmId, setSellConfirmId] = useState<string | null>(null);
   const [armyFilter, setArmyFilter] = useState<string | null>(null);
+  const [daysAway, setDaysAway] = useState(0);
   const [tilt, setTilt] = useState(() => {
     const saved = Number(localStorage.getItem("xadrez-rpg-camera") ?? 20);
     return [0, 20, 38].includes(saved) ? saved : 20;
@@ -539,6 +562,64 @@ export function RpgMode() {
     saveRef.current(next);
   }, []);
 
+  const sagaViewOf = useCallback(
+    (p: RpgProgress): SagaView => ({
+      xp: p.xp,
+      battles: p.battles,
+      wins: p.wins,
+      completed: p.completed,
+      army: p.army,
+      relics: p.relics,
+      clearedCount: p.map.cleared.length,
+      ascension: p.ascension,
+    }),
+    [],
+  );
+
+  /** Escolha de diálogo entra na saga: aprovação, virtude, teste, inspiração. */
+  const onDialogueChoice = useCallback(
+    (
+      answer: Answer,
+      outcome: { passed?: boolean; spentInspiration?: boolean },
+    ) => {
+      const p = progressRef.current;
+      let saga: Saga = { ...p.saga };
+      if (answer.approval) saga = applyApproval(saga, answer.approval);
+      if (answer.virtue) {
+        saga = {
+          ...saga,
+          virtues: {
+            ...saga.virtues,
+            [answer.virtue]: (saga.virtues[answer.virtue] ?? 0) + 1,
+          },
+        };
+      }
+      if (outcome.passed !== undefined) {
+        saga = {
+          ...saga,
+          checksPassed: saga.checksPassed + (outcome.passed ? 1 : 0),
+          checksFailed: saga.checksFailed + (outcome.passed ? 0 : 1),
+          inspiration: Math.max(
+            0,
+            saga.inspiration - (outcome.spentInspiration ? 1 : 0),
+          ),
+        };
+      }
+      const next = { ...p, saga };
+      const recorded = recordDeeds(sagaViewOf(next), next.saga);
+      updateProgress({ ...next, saga: recorded.saga });
+      if (recorded.fresh.length > 0) {
+        const deed = recorded.fresh[0];
+        if (deed) {
+          setMessage(
+            `Feito registrado na crônica: ${deed.title}. ${deed.chronicle} (+1 inspiração)`,
+          );
+        }
+      }
+    },
+    [sagaViewOf, updateProgress],
+  );
+
   useEffect(() => {
     if (initializedRef.current || !saved.data) return;
     initializedRef.current = true;
@@ -549,18 +630,47 @@ export function RpgMode() {
         items: { ...clean.items, vela: (clean.items["vela"] ?? 0) + 1 },
         map: { ...clean.map, claimed: [...clean.map.claimed, "gift:vela"] },
       };
-      saveRef.current(clean);
       if (clean.army.length > 0) {
         setMessage(
-          "A Rainha Sombria deixou uma Vela de Cera na sua mochila 🕯 Relíquias, itens e missões chegaram à mesa.",
+          "A Rainha Sombria deixou uma Vela de Cera na sua mochila. Relíquias, itens e missões chegaram à mesa.",
         );
       }
     }
+    // A crônica reconhece quem senta à mesa: conta a visita, nota a
+    // ausência e registra retroativamente os feitos já cumpridos.
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const last = clean.saga.lastSeenDay;
+    const away = last
+      ? Math.max(
+          0,
+          Math.round(
+            (new Date(`${today}T00:00:00`).getTime() -
+              new Date(`${last}T00:00:00`).getTime()) /
+              86_400_000,
+          ),
+        )
+      : 0;
+    setDaysAway(away);
+    clean = {
+      ...clean,
+      saga: { ...clean.saga, visits: clean.saga.visits + 1, lastSeenDay: today },
+    };
+    const retro = recordDeeds(sagaViewOf(clean), clean.saga);
+    if (retro.fresh.length > 0) {
+      clean = { ...clean, saga: retro.saga };
+      if (clean.army.length > 0) {
+        setMessage(
+          `A crônica reconhece você, Zack: ${retro.fresh.length} ${retro.fresh.length === 1 ? "feito registrado" : "feitos registrados"} e inspiração na bolsa. Veja a aba Crônica.`,
+        );
+      }
+    }
+    saveRef.current(clean);
     progressRef.current = clean;
     setProgress(clean);
     setPanelNodeId(clean.map.currentNode);
     setLoaded(true);
-  }, [saved.data]);
+  }, [saved.data, sagaViewOf]);
 
   useEffect(() => {
     if (battle) localStorage.setItem(BATTLE_KEY, JSON.stringify(battle));
@@ -657,7 +767,7 @@ export function RpgMode() {
       m.rewardXp ? `+${m.rewardXp} XP` : "",
       m.rewardItem ? `+1 ${itemById(m.rewardItem)?.name ?? "item"}` : "",
     ].filter(Boolean);
-    setMessage(`Missão cumprida: ${m.title} — ${parts.join(" · ")}. A Rainha aprova 😎`);
+    setMessage(`Missão cumprida: ${m.title} — ${parts.join(" · ")}. A Rainha aprova.`);
   };
   const openRelicDraft = (node: MapNode) => {
     const p = progressRef.current;
@@ -859,8 +969,20 @@ export function RpgMode() {
     const p = progressRef.current;
     const node = recruit.nodeId ? nodeById(recruit.nodeId) : null;
     const patch: Partial<RpgProgress> = chosen
-      ? { army: [...p.army, chosen] }
-      : { coins: p.coins + recruit.skipCoins };
+      ? {
+          army: [...p.army, chosen],
+          saga: applyApproval(
+            { ...p.saga, virtues: { ...p.saga.virtues, compaixao: (p.saga.virtues["compaixao"] ?? 0) + 1 } },
+            { miku: 1 },
+          ),
+        }
+      : {
+          coins: p.coins + recruit.skipCoins,
+          saga: applyApproval(
+            { ...p.saga, virtues: { ...p.saga.virtues, ganancia: (p.saga.virtues["ganancia"] ?? 0) + 1 } },
+            { miku: -1 },
+          ),
+        };
     if (node && recruit.claimId) {
       claimNode(node, patch, recruit.claimId);
     } else {
@@ -868,8 +990,8 @@ export function RpgMode() {
     }
     setMessage(
       chosen
-        ? `${chosen.name}, ${chosen.title} (${CLASS_NAME[chosen.type]}), juntou-se ao seu exército!`
-        : `Você dispensou os recrutas e ficou com ${recruit.skipCoins} moedas de espólio.`,
+        ? `${chosen.name}, ${chosen.title} (${CLASS_NAME[chosen.type]}), juntou-se ao seu exército. Miku aprova.`
+        : `Você dispensou os recrutas e ficou com ${recruit.skipCoins} moedas de espólio. Miku desaprova.`,
     );
     setRecruit(null);
   };
@@ -881,12 +1003,36 @@ export function RpgMode() {
     } else if (choice === "eco-recruta") {
       openRecruit(node, "Eco da Miku", 0.3);
     } else if (choice === "altar-xp") {
-      claimNode(node, { xp: p.xp + 120 }, `event:${node.id}`);
-      setMessage("O altar aceita a oferenda: +120 XP. Algo antigo aprova você.");
+      claimNode(
+        node,
+        {
+          xp: p.xp + 120,
+          saga: applyApproval(
+            { ...p.saga, virtues: { ...p.saga.virtues, ousadia: (p.saga.virtues["ousadia"] ?? 0) + 1 } },
+            { miku: 1 },
+          ),
+        },
+        `event:${node.id}`,
+      );
+      setMessage("O altar aceita a oferenda: +120 XP. Algo antigo aprova você. Miku aprova.");
     } else if (choice === "altar-moedas" || choice === "eco-moedas") {
       const coins = choice === "eco-moedas" ? 200 : 150;
-      claimNode(node, { coins: p.coins + coins }, `event:${node.id}`);
-      setMessage(`+${coins} moedas. O reino sombrio paga bem quem sobrevive.`);
+      claimNode(
+        node,
+        {
+          coins: p.coins + coins,
+          saga: applyApproval(
+            { ...p.saga, virtues: { ...p.saga.virtues, ganancia: (p.saga.virtues["ganancia"] ?? 0) + 1 } },
+            { miku: choice === "altar-moedas" ? -2 : 0, mercador: 1 },
+          ),
+        },
+        `event:${node.id}`,
+      );
+      setMessage(
+        choice === "altar-moedas"
+          ? `+${coins} moedas do altar saqueado. Miku desaprova.`
+          : `+${coins} moedas. O reino sombrio paga bem quem sobrevive.`,
+      );
     } else if (choice === "eco-treino") {
       const army = p.army.map((c) => {
         const xp = c.xp + 25;
@@ -983,8 +1129,9 @@ export function RpgMode() {
       ...p,
       coins: p.coins + price,
       army: p.army.filter((c) => c.id !== character.id),
+      saga: applyApproval(p.saga, { miku: -1 }),
     });
-    setMessage(`${character.name} foi dispensado por ${price} moedas. Que os deuses o guardem.`);
+    setMessage(`${character.name} foi dispensado por ${price} moedas. Que os deuses o guardem. Miku desaprova.`);
   };
 
   /**
@@ -1426,11 +1573,53 @@ export function RpgMode() {
         const evolved = !fallen && b.promoted[c.id] ? b.promoted[c.id] : undefined;
         return { ...c, xp: newXp, level: newLevel, type: evolved ?? c.type };
       });
+      // A saga do jogador: sequência, revanche, peça favorita, aprovação.
+      const fled = reason.includes("fugiu");
+      const rematch =
+        status === "won" && (p.saga.nodeLosses[node.id] ?? 0) > 0;
+      const captures = { ...p.saga.captures };
+      for (const [charId, count] of Object.entries(b.capturesById)) {
+        const type = charId.startsWith("eco-")
+          ? PAWN
+          : p.army.find((c) => c.id === charId)?.type;
+        if (type) captures[String(type)] = (captures[String(type)] ?? 0) + count;
+      }
+      const winStreak = status === "won" ? p.saga.winStreak + 1 : 0;
+      let sagaNext: Saga = {
+        ...p.saga,
+        winStreak,
+        bestStreak: Math.max(p.saga.bestStreak, winStreak),
+        losses: p.saga.losses + (status === "lost" ? 1 : 0),
+        draws: p.saga.draws + (status === "draw" ? 1 : 0),
+        flees: p.saga.flees + (fled ? 1 : 0),
+        captures,
+        nodeLosses:
+          status === "lost"
+            ? {
+                ...p.saga.nodeLosses,
+                [node.id]: (p.saga.nodeLosses[node.id] ?? 0) + 1,
+              }
+            : p.saga.nodeLosses,
+        lastNodeId: node.id,
+        lastResult: status,
+        rematchesWon: p.saga.rematchesWon + (rematch ? 1 : 0),
+      };
+      sagaNext = applyApproval(sagaNext, {
+        miku:
+          status === "won"
+            ? (chapter ? 3 : 1) + (rematch ? 2 : 0)
+            : fled
+              ? -3
+              : status === "lost"
+                ? -1
+                : 0,
+      });
       const next: RpgProgress = {
         ...p,
         xp: nextXp,
         coins: p.coins + coins,
         army,
+        saga: sagaNext,
         completed:
           firstClear && chapter && !p.completed.includes(chapter.id)
             ? [...p.completed, chapter.id]
@@ -1448,7 +1637,9 @@ export function RpgMode() {
               : p.map.cleared,
         },
       };
-      updateProgress(next);
+      const recorded = recordDeeds(sagaViewOf(next), next.saga);
+      const finalNext = { ...next, saga: recorded.saga };
+      updateProgress(finalNext);
       if (status === "won") {
         playTone(523, 0.12);
         playTone(659, 0.12, "triangle", 0.1);
@@ -1472,10 +1663,15 @@ export function RpgMode() {
           firstClear,
           charGains,
           recruit: Boolean(firstClear && node.recruitReward),
+          deeds: recorded.fresh.map((d) => ({
+            title: d.title,
+            chronicle: d.chronicle,
+          })),
+          epithet: epithetFor(sagaViewOf(finalNext), finalNext.saga),
         },
       };
     },
-    [updateProgress, playTone],
+    [updateProgress, playTone, sagaViewOf],
   );
 
   const checkEnd = useCallback(
@@ -2306,6 +2502,8 @@ export function RpgMode() {
     return arenaImg;
   };
 
+  const panelClearedMemory = (nodeId: string) =>
+    progressRef.current.map.cleared.includes(nodeId);
   const panelNode = panelNodeId ? nodeById(panelNodeId) : currentNode;
   const panelIsCurrent = panelNode.id === currentNode.id && !travelTo;
   const panelCleared = progress.map.cleared.includes(panelNode.id);
@@ -2357,6 +2555,17 @@ export function RpgMode() {
         <p className="mt-1 text-sm leading-relaxed" style={{ color: DIM }}>
           {node.description}
         </p>
+        {(() => {
+          const lossesHere = progress.saga.nodeLosses[node.id] ?? 0;
+          if (lossesHere === 0) return null;
+          return (
+            <p className="mt-1 text-sm italic" style={{ color: "#e8d5ae" }}>
+              {panelCleared
+                ? `Você sangrou aqui ${lossesHere} ${lossesHere === 1 ? "vez" : "vezes"} antes de vencer. O lugar lembra — e respeita.`
+                : `Você já caiu aqui ${lossesHere} ${lossesHere === 1 ? "vez" : "vezes"}. A crônica espera a revanche.`}
+            </p>
+          );
+        })()}
 
         {nodeDialogue(node.id).length > 0 && (
           <div className="node-conversation">
@@ -2395,7 +2604,7 @@ export function RpgMode() {
               {node.rewardCoins} moedas
               {node.recruitReward && !panelCleared ? " · recruta um personagem ao vencer" : ""}
               {(node.bossReviveEvery ?? 0) > 0
-                ? ` · poder do boss: revive um peão eco a cada ${node.bossReviveEvery} lances`
+                ? ` · dádiva do guardião: ergue um peão eco a cada ${node.bossReviveEvery} lances`
                 : ""}
             </p>
           </div>
@@ -2418,7 +2627,7 @@ export function RpgMode() {
               {enemyBudget(node) > budget + 6
                 ? " — eles são bem maiores; desvio, loja ou recruta antes pode ajudar."
                 : enemyBudget(node) > budget
-                  ? " — um pouco maiores que você; skills fazem a diferença."
+                  ? " — um pouco maiores que você; as dádivas fazem a diferença."
                   : " — seu exército aguenta esse tamanho."}
             </p>
           )}
@@ -2740,14 +2949,25 @@ export function RpgMode() {
     const clearedCount = NODES.filter((n) =>
       progress.map.cleared.includes(n.id),
     ).length;
+    const greeting = narratorGreeting(sagaViewOf(progress), progress.saga, {
+      daysAway,
+      lastNodeTitle: progress.saga.lastNodeId
+        ? nodeById(progress.saga.lastNodeId).title
+        : "",
+      currentNodeTitle: currentNode.title,
+    });
     return (
       <div className="flex flex-col gap-2 pb-16">
+        <p className="px-0.5 text-sm leading-relaxed italic" style={{ color: "#e8d5ae" }}>
+          {greeting}{" "}
+          <span className="not-italic" style={{ color: DIM }}>— A Crônica</span>
+        </p>
         <div className="flex items-baseline justify-between gap-3 px-0.5">
           <p className="min-w-0 truncate text-sm" style={{ color: DIM }}>
             <span className="font-fantasy font-bold" style={{ color: BONE }}>
               {nextChapter && nextBossNode
-                ? `🎯 ${nextChapter.bossName} · ${nextBossNode.title}`
-                : "👑 Reino conquistado, Zack"}
+                ? `Objetivo: ${nextChapter.bossName} · ${nextBossNode.title}`
+                : "Reino conquistado, Zack"}
             </span>{" "}
             · cap. {Math.min(6, progress.completed.length + 1)}/6
             {progress.relics.length > 0
@@ -2808,6 +3028,11 @@ export function RpgMode() {
               setBook(null);
               setView("shop");
             }}
+            checkMod={(skill) =>
+              checkModifier(skill, sagaViewOf(progress), progress.saga)
+            }
+            inspiration={progress.saga.inspiration}
+            onChoice={onDialogueChoice}
             remember={(keys) => {
               const p = progressRef.current;
               const claimed = [...new Set([...p.map.claimed, ...keys])];
@@ -2823,8 +3048,8 @@ export function RpgMode() {
 
   const renderSetsAndSkills = () => (
     <>
-      <section aria-label="Sets do Rei">
-        <h3 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>Sets do Rei</h3>
+      <section aria-label="Trajes do Rei">
+        <h3 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>Trajes do Rei</h3>
         <div className="mt-2 flex flex-col gap-2">
           {SETS.map((set) => {
             const owned = progress.ownedSets.includes(set.id);
@@ -2893,9 +3118,9 @@ export function RpgMode() {
         </div>
       </section>
 
-      <section aria-label="Skills">
+      <section aria-label="Poderes">
         <h3 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
-          Skills <span className="text-sm" style={{ color: DIM }}>
+          Poderes <span className="text-sm" style={{ color: DIM }}>
             ({progress.equippedSkills.length}/{skillSlots(level)} equipadas)
           </span>
         </h3>
@@ -2933,7 +3158,7 @@ export function RpgMode() {
                           equippedSkills: p.equippedSkills.filter((id) => id !== skill.id),
                         });
                       } else if (p.equippedSkills.length >= skillSlots(levelFromXp(p.xp))) {
-                        setMessage(`Você só equipa ${skillSlots(levelFromXp(p.xp))} skills. Desequipa uma primeiro.`);
+                        setMessage(`Só podes equipar ${skillSlots(levelFromXp(p.xp))} poderes. Desequipa um primeiro.`);
                       } else {
                         updateProgress({ ...p, equippedSkills: [...p.equippedSkills, skill.id] });
                       }
@@ -3244,6 +3469,180 @@ export function RpgMode() {
       </section>
     </div>
   );
+
+  // A Crônica: a ficha do jogador, como o reino o conhece.
+  const renderCronica = () => {
+    const view = sagaViewOf(progress);
+    const saga = progress.saga;
+    const epithet = epithetFor(view, saga);
+    const tendency = tendencyFor(saga);
+    const fav = favoriteClass(saga);
+    const approvalEntries = Object.entries(saga.approval).sort(
+      (a, b) => b[1] - a[1],
+    );
+    const earned = DEEDS.filter((d) => saga.deeds.includes(d.id));
+    const locked = DEEDS.filter((d) => !saga.deeds.includes(d.id));
+    const record: Array<[string, string]> = [
+      ["Batalhas", String(progress.battles)],
+      ["Vitórias", String(progress.wins)],
+      ["Derrotas", String(saga.losses)],
+      ["Empates", String(saga.draws)],
+      ["Sequência atual", saga.winStreak > 0 ? `${saga.winStreak} vitórias` : "—"],
+      ["Melhor sequência", saga.bestStreak > 0 ? `${saga.bestStreak} vitórias` : "—"],
+      ["Revanches vencidas", String(saga.rematchesWon)],
+      ["Fugas", String(saga.flees)],
+      ["Visitas à mesa", String(saga.visits)],
+      [
+        "Testes de perícia",
+        `${saga.checksPassed} passados · ${saga.checksFailed} falhos`,
+      ],
+    ];
+    return (
+      <div className="flex flex-col gap-4 pb-10">
+        <section aria-label="Quem você é neste reino">
+          <div className="flex items-start gap-3">
+            <img
+              src={retratoRei}
+              alt="Retrato de Zack, o Rei Andarilho"
+              className="h-24 w-20 shrink-0 rounded-lg object-cover object-top"
+              style={{ border: `2px solid ${GOLD}` }}
+            />
+            <div className="min-w-0">
+              <h3 className="font-fantasy text-2xl font-black" style={{ color: BONE }}>
+                Zack, {epithet}
+              </h3>
+              <p className="text-sm" style={{ color: GOLD }}>
+                Nível {level} · {tendency.title}
+              </p>
+              <p className="mt-1 text-sm leading-relaxed" style={{ color: DIM }}>
+                {tendency.text}
+              </p>
+              <p className="mt-2 text-sm" style={{ color: BONE }}>
+                <span aria-label={`Inspiração: ${saga.inspiration} de 4`}>
+                  {"◆".repeat(saga.inspiration)}
+                  <span style={{ color: LINE }}>{"◆".repeat(4 - saga.inspiration)}</span>
+                </span>{" "}
+                Inspiração{" "}
+                <span style={{ color: DIM }}>
+                  — gaste para rolar de novo um teste falho; feitos a renovam.
+                </span>
+              </p>
+            </div>
+          </div>
+          <p className="mt-3 text-[15px] leading-relaxed italic" style={{ color: "#e8d5ae" }}>
+            {realmSays(view, saga)}{" "}
+            <span className="not-italic" style={{ color: DIM }}>— A Crônica</span>
+          </p>
+        </section>
+
+        <section aria-label="Registro de batalhas">
+          <h4 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
+            Registro da estrada
+          </h4>
+          <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-3">
+            {record.map(([label, value]) => (
+              <div key={label} className="flex items-baseline justify-between gap-2 border-b pb-1" style={{ borderColor: LINE }}>
+                <dt className="text-xs tracking-wide uppercase" style={{ color: DIM }}>{label}</dt>
+                <dd className="font-fantasy font-bold" style={{ color: BONE }}>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {fav && (
+            <p className="mt-2 text-sm" style={{ color: DIM }}>
+              Peça favorita:{" "}
+              <b style={{ color: BONE }}>
+                {GLYPH[fav.type]} {CLASS_LABEL[fav.type]}
+              </b>{" "}
+              · {fav.count} capturas
+              {Object.entries(saga.captures)
+                .filter(([t, n]) => Number(t) !== fav.type && n > 0)
+                .sort((a, b) => b[1] - a[1])
+                .map(([t, n]) => ` · ${CLASS_LABEL[Number(t)]} ${n}`)
+                .join("")}
+            </p>
+          )}
+          {Object.keys(saga.virtues).length > 0 && (
+            <p className="mt-1 text-sm" style={{ color: DIM }}>
+              Escolhas:{" "}
+              {Object.entries(saga.virtues)
+                .filter(([, n]) => n > 0)
+                .sort((a, b) => b[1] - a[1])
+                .map(([v, n]) => `${VIRTUE_LABEL[v] ?? v} ×${n}`)
+                .join(" · ")}
+            </p>
+          )}
+        </section>
+
+        <section aria-label="Aprovação de quem viaja com você">
+          <h4 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
+            Quem aprova o rei
+          </h4>
+          <div className="mt-2 flex flex-col gap-2">
+            {approvalEntries.map(([who, value]) => (
+              <div key={who}>
+                <div className="flex items-baseline justify-between text-sm">
+                  <span className="font-fantasy font-bold" style={{ color: BONE }}>
+                    {APPROVAL_NAMES[who] ?? who}
+                  </span>
+                  <span style={{ color: value >= 5 ? GLOW : value <= -5 ? "#fda4af" : DIM }}>
+                    {approvalLabel(value)} · {value > 0 ? `+${value}` : value}
+                  </span>
+                </div>
+                <div
+                  className="mt-0.5 h-1.5 overflow-hidden rounded-full"
+                  style={{ background: LINE }}
+                  role="img"
+                  aria-label={`${APPROVAL_NAMES[who] ?? who}: ${approvalLabel(value)}`}
+                >
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${(value + 100) / 2}%`,
+                      background: value >= 0 ? GLOW : BLOOD,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="mt-1.5 text-xs" style={{ color: DIM }}>
+            Suas escolhas nos diálogos, nos altares e nas batalhas movem estas
+            barras — como em qualquer boa campanha.
+          </p>
+        </section>
+
+        <section aria-label="Feitos registrados">
+          <h4 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
+            Feitos da crônica · {earned.length}/{DEEDS.length}
+          </h4>
+          {earned.length === 0 ? (
+            <p className="mt-1 text-sm italic" style={{ color: DIM }}>
+              Nenhum feito ainda. A primeira vitória escreve a primeira linha.
+            </p>
+          ) : (
+            <ul className="mt-2 flex flex-col gap-2">
+              {earned.map((deed) => (
+                <li key={deed.id} className="border-l-2 pl-3" style={{ borderColor: GOLD }}>
+                  <p className="font-fantasy font-bold" style={{ color: BONE }}>
+                    {deed.title}
+                  </p>
+                  <p className="text-sm italic" style={{ color: "#e8d5ae" }}>
+                    {deed.chronicle}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+          {locked.length > 0 && (
+            <p className="mt-3 text-sm" style={{ color: DIM }}>
+              Ainda por escrever:{" "}
+              {locked.map((d) => d.title).join(" · ")}
+            </p>
+          )}
+        </section>
+      </div>
+    );
+  };
 
   const renderShop = () => {
     const node = currentNode;
@@ -3877,7 +4276,25 @@ export function RpgMode() {
                       ? "mikuAbertura"
                       : "abertura";
     const taunts = BATTLE_TAUNTS[tauntKey] ?? BATTLE_TAUNTS["abertura"] ?? [];
+    const lossesHere = progress.saga.nodeLosses[node.id] ?? 0;
+    const recognition =
+      b.status === "playing" && b.sanList.length < 2
+        ? isMiku
+          ? lossesHere > 0
+            ? `Voltaste, lindinho. Já caíste diante de mim ${lossesHere} ${lossesHere === 1 ? "vez" : "vezes"} — e mesmo assim sentas-te outra vez. É por isso que eu te guiei até aqui.`
+            : (progress.saga.approval["miku"] ?? 0) >= 25
+              ? "Olha para ti, Zack. O rei que eu guiei pela estrada inteira. Não me decepciones agora."
+              : null
+          : lossesHere > 0
+            ? `Tu outra vez, andarilho? Já sangraste aqui ${lossesHere} ${lossesHere === 1 ? "vez" : "vezes"}. O lugar lembra — e eu também.`
+            : progress.saga.winStreak >= 3
+              ? `${progress.saga.winStreak} vitórias seguidas, dizem as estradas. Veremos se a lenda aguenta esta mesa.`
+              : panelClearedMemory(node.id)
+                ? "Voltaste ao lugar da tua vitória. Queres outra, andarilho? Terás de merecê-la de novo."
+                : null
+        : null;
     const speech =
+      recognition ??
       taunts[Math.floor(b.sanList.length / 2) % Math.max(1, taunts.length)] ??
       "";
 
@@ -4201,7 +4618,7 @@ export function RpgMode() {
             <div className="flex gap-1.5" role="group" aria-label="Painel da batalha">
               {(
                 [
-                  { id: "skills", label: "Skills" },
+                  { id: "skills", label: "Poderes" },
                   { id: "cronica", label: "Crônica" },
                   { id: "ficha", label: "Ficha" },
                 ] as const
@@ -4508,13 +4925,19 @@ export function RpgMode() {
               </p>
               {reward.unlockedSkill && (
                 <p className="mt-1 font-semibold" style={{ color: GOLD }}>
-                  Nova skill desbloqueada: {skillById(reward.unlockedSkill)?.icon}{" "}
-                  {skillById(reward.unlockedSkill)?.name} — equipa no Exército!
+                  Nova dádiva: {skillById(reward.unlockedSkill)?.icon}{" "}
+                  {skillById(reward.unlockedSkill)?.name} — equipa-a no Exército.
                 </p>
               )}
+              {reward.deeds.map((deed) => (
+                <p key={deed.title} className="mt-2 text-sm italic" style={{ color: "#e8d5ae" }}>
+                  Feito registrado: <b style={{ color: GOLD }}>{deed.title}</b>.
+                  {" "}{deed.chronicle} (+1 inspiração)
+                </p>
+              ))}
               {reward.unlockedSet && (
                 <p className="mt-1 font-semibold" style={{ color: GOLD }}>
-                  Set Lenda Roxa desbloqueado! Equipa no Exército, campeão.
+                  O Manto da Lenda Roxa é teu. Equipa-o no Exército, campeão.
                 </p>
               )}
               {reward.charGains.length > 0 && (
@@ -4838,9 +5261,10 @@ export function RpgMode() {
   const xpToNext = xpForLevel(level + 1) - xpForLevel(level);
   const atShop = currentNode.kind === "loja";
   const tabs: Array<{ id: View; label: string }> = [
-    { id: "map", label: "🗺 Mapa" },
-    { id: "army", label: "⚔ Exército" },
-    { id: "shop", label: atShop ? "🪙 Loja" : "🪙 Loja · longe" },
+    { id: "map", label: "Mapa" },
+    { id: "army", label: "Exército" },
+    { id: "shop", label: atShop ? "Mercado" : "Mercado · longe" },
+    { id: "cronica", label: "Crônica" },
   ];
 
   const recruitModal = recruit ? (
@@ -5024,7 +5448,7 @@ export function RpgMode() {
           </div>
 
           {progress.army.length > 0 && view !== "battle" && view !== "deploy" && view !== "story" && (
-            <nav aria-label="Seções do RPG" className="mt-2 flex gap-2">
+            <nav aria-label="Seções do jogo" className="mt-2 flex gap-2">
               {tabs.map((tab) => (
                 <button
                   key={tab.id}
@@ -5078,7 +5502,9 @@ export function RpgMode() {
                 ? renderMap()
                 : view === "army"
                   ? renderArmy()
-                  : view === "shop"
+                  : view === "cronica"
+                    ? renderCronica()
+                    : view === "shop"
                     ? renderShop()
                     : view === "deploy"
                       ? renderDeploy()

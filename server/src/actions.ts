@@ -34,6 +34,40 @@ const mapSchema = z.object({
   claimed: z.array(z.string().max(80)).max(200),
 });
 
+// A Saga do Jogador: a memória que o reino guarda de Zack (visitas,
+// sequências, revanches, aprovação, feitos, escolhas). Mora no meta_json,
+// com defaults em tudo — saves antigos ganham a saga sem perder nada.
+const sagaSchema = z.object({
+  visits: z.number().int().min(0).max(100_000).default(0),
+  lastSeenDay: z.string().max(10).default(""),
+  winStreak: z.number().int().min(0).max(100_000).default(0),
+  bestStreak: z.number().int().min(0).max(100_000).default(0),
+  losses: z.number().int().min(0).max(100_000).default(0),
+  draws: z.number().int().min(0).max(100_000).default(0),
+  flees: z.number().int().min(0).max(100_000).default(0),
+  captures: z
+    .record(z.string().max(40), z.number().int().min(0).max(100_000))
+    .default({}),
+  checksPassed: z.number().int().min(0).max(100_000).default(0),
+  checksFailed: z.number().int().min(0).max(100_000).default(0),
+  inspiration: z.number().int().min(0).max(4).default(0),
+  approval: z
+    .record(z.string().max(40), z.number().int().min(-100).max(100))
+    .default({ miku: 10 }),
+  deeds: z.array(z.string().max(40)).max(40).default([]),
+  virtues: z
+    .record(z.string().max(40), z.number().int().min(0).max(100_000))
+    .default({}),
+  nodeLosses: z
+    .record(z.string().max(40), z.number().int().min(0).max(100_000))
+    .default({}),
+  lastNodeId: z.string().max(40).default(""),
+  lastResult: z.string().max(10).default(""),
+  rematchesWon: z.number().int().min(0).max(100_000).default(0),
+});
+
+const SAGA_DEFAULT = sagaSchema.parse({});
+
 const rpgSchema = z.object({
   xp: z.number().int().min(0).max(1_000_000),
   coins: z.number().int().min(0).max(1_000_000),
@@ -50,6 +84,7 @@ const rpgSchema = z.object({
   items: z.record(z.string().max(40), z.number().int().min(0).max(99)),
   missions: z.array(z.string().max(40)).max(40),
   ascension: z.number().int().min(0).max(3),
+  saga: sagaSchema,
 });
 
 const RPG_DEFAULT = {
@@ -68,6 +103,7 @@ const RPG_DEFAULT = {
   items: { vela: 1 } as Record<string, number>,
   missions: [] as string[],
   ascension: 0,
+  saga: SAGA_DEFAULT,
 };
 
 const metaSchema = z.object({
@@ -77,6 +113,7 @@ const metaSchema = z.object({
     .default({}),
   missions: z.array(z.string().max(40)).max(40).default([]),
   ascension: z.number().int().min(0).max(3).default(0),
+  saga: sagaSchema.default(SAGA_DEFAULT),
 });
 
 function parseMeta(json: string): z.infer<typeof metaSchema> {
@@ -86,7 +123,7 @@ function parseMeta(json: string): z.infer<typeof metaSchema> {
   } catch {
     // cai no meta vazio: sem relíquias/itens/missões ainda
   }
-  return { relics: [], items: {}, missions: [], ascension: 0 };
+  return { relics: [], items: {}, missions: [], ascension: 0, saga: SAGA_DEFAULT };
 }
 
 function parseArmy(json: string): z.infer<typeof characterSchema>[] {
@@ -187,6 +224,7 @@ export const Actions = {
           items: p.items,
           missions: p.missions,
           ascension: p.ascension,
+          saga: p.saga,
         }),
         updatedAt: new Date(),
       };

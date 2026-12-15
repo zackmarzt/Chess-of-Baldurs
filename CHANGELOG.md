@@ -1,5 +1,15 @@
 # Changelog — Chess of Baldurs
 
+## 3.1.0 — 2026-12-15 — A Crônica do Jogador
+
+O jogo agora reconhece quem senta à mesa — a pitadinha de Baldur's Gate que faltava — e as artes foram refeitas em pintura.
+
+- **Artes de personagens e cidades refeitas** em pintura a óleo à luz de velas: os 7 personagens das crônicas (Bruna, Lia, Ivo, Tal, Madre Luz, Orin e Sal) com retratos pintados fiéis à história; as 5 cidades como panoramas pintados (Cinzavale com o arco vazio do oitavo sino) e 3 interiores (taverna, arquivo e templo) para os diálogos.
+- **Narradora em segunda pessoa** que saúda no mapa lembrando sua ausência, sua última derrota, sua sequência de vitórias e até sua peça favorita.
+- **Aba Crônica**: ficha do jogador com epíteto que evolui com os capítulos, tendência moldada pelas escolhas, registro da estrada, barras de aprovação da Miku e dos NPCs e 17 feitos que concedem inspiração.
+- **Diálogos no registro da época**: falas reescritas sem emoji, "boss" ou "skill" — a Miku fala como rainha, a narradora como a de Baldur's Gate. Escolhas etiquetadas ([Rei]/[Persuasão]…), **testes de perícia com d20 rolando na mesa** (CD, bônus da saga, crítico, ramo de falha, inspiração para rolar de novo) e as notinhas "Miku aprova."
+- Progresso preservado; feitos já cumpridos são registrados retroativamente.
+
 ## 3.0.0 — 2026-12-15
 
 Mescla de dois ramos de desenvolvimento: o tabuleiro 3D e o mundo explorável que o Zack construiu testando o ChatGPT no Astra, unidos aos sistemas de profundidade da "missão da noite" da Miku. Um jogo só, bem maior.
