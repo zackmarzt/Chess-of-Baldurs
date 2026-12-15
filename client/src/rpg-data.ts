@@ -1,0 +1,829 @@
+// Dados do Xadrez 2.0 — "Crônicas do Tabuleiro Sombrio".
+// Cada peça é um personagem: o exército começa pequeno (rei + 3 companheiros),
+// cresce comprando na loja e recrutando pela viagem no mapa point-and-click,
+// e a Lei das Duas Coroas limita os dois lados a no máximo 2 damas em campo.
+// A lógica mora em RpgMode.tsx; aqui é só o catálogo do jogo.
+
+export type Rarity = "comum" | "raro" | "epico" | "lendario";
+
+export interface Character {
+  id: string;
+  type: number; // 1 peão, 2 cavalo, 3 bispo, 4 torre, 5 dama, 6 rei
+  name: string;
+  title: string;
+  rarity: Rarity;
+  level: number;
+  xp: number;
+  trait: string;
+}
+
+export interface MapState {
+  currentNode: string;
+  cleared: string[];
+  claimed: string[];
+}
+
+export interface RpgProgress {
+  xp: number;
+  coins: number;
+  completed: string[];
+  equippedSet: string;
+  ownedSets: string[];
+  unlockedSkills: string[];
+  equippedSkills: string[];
+  battles: number;
+  wins: number;
+  army: Character[];
+  map: MapState;
+}
+
+export const DEFAULT_PROGRESS: RpgProgress = {
+  xp: 0,
+  coins: 60,
+  completed: [],
+  equippedSet: "nomade-neon",
+  ownedSets: ["nomade-neon"],
+  unlockedSkills: ["impulso", "oraculo"],
+  equippedSkills: ["impulso", "oraculo"],
+  battles: 0,
+  wins: 0,
+  army: [],
+  map: { currentNode: "inicio", cleared: [], claimed: [] },
+};
+
+/** XP total necessário pra estar no nível `level` (nível 1 = 0 XP). */
+export const xpForLevel = (level: number) => 100 * (level - 1) * (level - 1);
+
+export function levelFromXp(xp: number): number {
+  let level = 1;
+  while (xpForLevel(level + 1) <= xp) level++;
+  return level;
+}
+
+/** Slots de skill equipada: 3 no começo, o 4º abre no nível 5. */
+export const skillSlots = (level: number) => (level >= 5 ? 4 : 3);
+
+// ---------- Lei das Duas Coroas e orçamento de exército ----------
+
+/** Nenhum lado coloca 3 damas em campo. Nunca. Equilíbrio é lei. */
+export const MAX_QUEENS = 2;
+
+/** Custo de campo de cada classe (o rei é obrigatório e não custa). */
+export const FIELD_COST: Record<number, number> = {
+  1: 1, // peão
+  2: 3, // cavalo
+  3: 3, // bispo
+  4: 5, // torre
+  5: 9, // dama
+  6: 0, // rei
+};
+
+export const CLASS_NAME: Record<number, string> = {
+  1: "Peão",
+  2: "Cavalo",
+  3: "Bispo",
+  4: "Torre",
+  5: "Dama",
+  6: "Rei",
+};
+
+/** Orçamento de campo cresce com o nível do Zack e bosses vencidos. */
+export const fieldBudget = (level: number, bossesCleared: number) =>
+  Math.min(36, 10 + (level - 1) * 2 + bossesCleared * 2);
+
+/** Quantas peças cabem em campo (rei incluído). Começa em 6. */
+export const fieldSlots = (bossesCleared: number) =>
+  Math.min(12, 6 + bossesCleared);
+
+/** XP acumulado pra um personagem estar no nível `level`. */
+export const charXpForLevel = (level: number) => 40 * (level - 1) * level / 2;
+
+export function charLevelFromXp(xp: number): number {
+  let level = 1;
+  while (charXpForLevel(level + 1) <= xp) level++;
+  return level;
+}
+
+export const RARITY_LABEL: Record<Rarity, string> = {
+  comum: "Comum",
+  raro: "Raro",
+  epico: "Épico",
+  lendario: "Lendário",
+};
+
+export const RARITY_COLOR: Record<Rarity, string> = {
+  comum: "#9a8fb5",
+  raro: "#38bdf8",
+  epico: "#c084fc",
+  lendario: "#f5c542",
+};
+
+/**
+ * Todas as peças são compráveis — e quanto mais apelona, mais cara:
+ * peão 45 · cavalo 160 · bispo 170 · torre 260 · dama 450 (base comum).
+ * Raridade e nível multiplicam. O rei não se compra: ele é você.
+ */
+export const priceOf = (type: number, rarity: Rarity, level: number) => {
+  const base: Record<number, number> = { 1: 45, 2: 160, 3: 170, 4: 260, 5: 450, 6: 0 };
+  const mult: Record<Rarity, number> = { comum: 1, raro: 1.5, epico: 2.1, lendario: 2.8 };
+  return Math.round(((base[type] ?? 50) * mult[rarity] + (level - 1) * 25) / 5) * 5;
+};
+
+// ---------- Traços (passivas de personagem) ----------
+
+export interface Trait {
+  id: string;
+  name: string;
+  icon: string;
+  description: string;
+}
+
+export const TRAITS: Trait[] = [
+  { id: "furia", name: "Fúria", icon: "🩸", description: "Ao capturar, gera +1 de mana extra." },
+  { id: "saqueador", name: "Saqueador", icon: "🪙", description: "Ao capturar, saqueia +6 moedas." },
+  { id: "inspirador", name: "Inspirador", icon: "✦", description: "Em campo, +1 de mana inicial pra você." },
+  { id: "sabio", name: "Sábio", icon: "📜", description: "Ganha 50% mais XP de personagem." },
+  { id: "guardiao", name: "Guardião", icon: "🛡", description: "Quando seu rei entra em xeque, +1 de mana." },
+  { id: "sortudo", name: "Sortudo", icon: "🍀", description: "Em campo numa vitória, +15 moedas de espólio." },
+];
+
+export const traitById = (id: string): Trait =>
+  TRAITS.find((t) => t.id === id) ?? (TRAITS[0] as Trait);
+
+// ---------- Nomes de personagens ----------
+
+export const NAME_POOL: Record<number, Array<{ name: string; title: string }>> = {
+  1: [
+    { name: "Bento", title: "o Lanceiro Cansado" },
+    { name: "Rui", title: "o Coletor de Dentes" },
+    { name: "Tomas", title: "o Sem-Terra" },
+    { name: "Ivo", title: "o Escudeiro" },
+    { name: "Pavel", title: "o Corta-Gargantas" },
+    { name: "Marta", title: "a Que Não Recua" },
+    { name: "Odete", title: "a Viúva da Lança" },
+    { name: "Silas", title: "o Filho do Pântano" },
+  ],
+  2: [
+    { name: "Ser Kael", title: "o Cavaleiro Violeta" },
+    { name: "Dame Yara", title: "a Lança da Névoa" },
+    { name: "Ser Bruno", title: "o Sem-Cabeça (quase)" },
+    { name: "Lior", title: "o Salta-Muralhas" },
+    { name: "Ser Aldric", title: "o Juramentado" },
+    { name: "Nix", title: "a Cavaleira do Eclipse" },
+  ],
+  3: [
+    { name: "Padre Anselmo", title: "o Exorcista" },
+    { name: "Madre Vesper", title: "a Voz do Altar" },
+    { name: "Irmão Caim", title: "o Confessor" },
+    { name: "Sibila", title: "a Que Vê Diagonais" },
+    { name: "Dom Rafael", title: "o Bispo de Cinzas" },
+  ],
+  4: [
+    { name: "Grom", title: "a Muralha Viva" },
+    { name: "Dona Pedra", title: "a Inamovível" },
+    { name: "Torgal", title: "o Cerco em Pessoa" },
+    { name: "Bastião", title: "o Que Nunca Caiu" },
+    { name: "Hilda", title: "a Quebra-Portões" },
+  ],
+  5: [
+    { name: "Valquíria", title: "a Escolhedora dos Mortos" },
+    { name: "Seraphine", title: "a Dama de Vidro" },
+    { name: "Morvain", title: "a Rainha Sem Trono" },
+    { name: "Isolde", title: "a Coroa Partida" },
+    { name: "Nyxara", title: "a Sombra Carmesim" },
+  ],
+  6: [{ name: "Zack", title: "o Rei Andarilho" }],
+};
+
+export const ENEMY_NAMES: Record<number, string[]> = {
+  1: ["Servo Cinzento", "Lanceiro Morto", "Cultista", "Esqueleto Lanceiro", "Servo do Pântano", "Fanático"],
+  2: ["Cavaleiro Sem Rosto", "Cavaleiro da Névoa", "Cavaleiro Morto", "Cavaleiro Carmesim"],
+  3: ["Sacerdote Sombrio", "Confessor Morto", "Bispo de Ossos", "Voz do Altar Negro"],
+  4: ["Guardião de Pedra", "Torre Viva", "Colosso de Cinzas", "Sentinela de Ferro"],
+  5: ["Dama Pálida", "Dama Carmesim", "Dama do Véu", "Dama de Vidro Negro"],
+  6: ["Rei Caído", "Rei de Ossos", "Rei Sem Coroa", "Rei da Névoa"],
+};
+
+// ---------- Companheiros iniciais (escolha 3, orçamento de 10) ----------
+
+export interface StarterOption {
+  key: string;
+  type: number;
+  name: string;
+  title: string;
+  rarity: Rarity;
+  trait: string;
+  flavor: string;
+}
+
+export const STARTERS: StarterOption[] = [
+  { key: "bento", type: 1, name: "Bento", title: "o Lanceiro Cansado", rarity: "comum", trait: "guardiao", flavor: "Barato, leal e já sobreviveu a três reis. Custo de campo 1." },
+  { key: "marta", type: 1, name: "Marta", title: "a Que Não Recua", rarity: "raro", trait: "furia", flavor: "Peoa rara: captura e a mana ferve. Custo de campo 1." },
+  { key: "kael", type: 2, name: "Ser Kael", title: "o Cavaleiro Violeta", rarity: "raro", trait: "saqueador", flavor: "Salta muralhas e volta com os bolsos cheios. Custo 3." },
+  { key: "vesper", type: 3, name: "Madre Vesper", title: "a Voz do Altar", rarity: "raro", trait: "inspirador", flavor: "A presença dela enche o exército de mana. Custo 3." },
+  { key: "grom", type: 4, name: "Grom", title: "a Muralha Viva", rarity: "epico", trait: "guardiao", flavor: "Uma torre épica logo de cara — mas pesa no orçamento. Custo 5." },
+  { key: "silas", type: 1, name: "Silas", title: "o Filho do Pântano", rarity: "comum", trait: "sortudo", flavor: "Nasceu no lodo, sempre acha moeda no caminho. Custo 1." },
+];
+
+// ---------- Sets (equipamentos do Zack) ----------
+
+export interface GameSet {
+  id: string;
+  name: string;
+  icon: string;
+  description: string;
+  pieces: string[];
+  price: number;
+  unlockChapter?: string;
+  manaMaxBonus: number;
+  startManaBonus: number;
+  skillDiscount: number;
+  xpBonusPct: number;
+  gradient: string;
+}
+
+export const SETS: GameSet[] = [
+  {
+    id: "nomade-neon",
+    name: "Manto do Andarilho",
+    icon: "♟︎",
+    description: "O manto de quem chegou agora às terras sombrias: leve, gasto e cheirando a chuva.",
+    pieces: ["Manto Gasto", "Botas de Lama", "Amuleto Partido"],
+    price: 0,
+    manaMaxBonus: 0,
+    startManaBonus: 0,
+    skillDiscount: 0,
+    xpBonusPct: 0,
+    gradient: "linear-gradient(135deg,#292524,#4c1d95)",
+  },
+  {
+    id: "cavaleiro-violeta",
+    name: "Armadura Violeta",
+    icon: "♞︎",
+    description: "Armadura forjada nas chuvas violetas. Seu exército ganha fôlego pra mais poderes.",
+    pieces: ["Elmo Violeta", "Manto da Chuva", "Lança do Cavalo"],
+    price: 180,
+    manaMaxBonus: 2,
+    startManaBonus: 1,
+    skillDiscount: 0,
+    xpBonusPct: 10,
+    gradient: "linear-gradient(135deg,#4c1d95,#164e63)",
+  },
+  {
+    id: "corte-carmesim",
+    name: "Manto da Corte Carmesim",
+    icon: "♛︎",
+    description: "Veludo e sangue seco: poderes custam menos mana e cada vitória rende mais XP.",
+    pieces: ["Coroa Carmesim", "Manto de Veludo", "Anel da Dama"],
+    price: 420,
+    manaMaxBonus: 3,
+    startManaBonus: 2,
+    skillDiscount: 1,
+    xpBonusPct: 15,
+    gradient: "linear-gradient(135deg,#881337,#7f1d1d)",
+  },
+  {
+    id: "lenda-roxa",
+    name: "Set Lenda Roxa",
+    icon: "♚︎",
+    description: "O set de quem venceu a Chefinha Final. Mana transbordando e respeito em todo o reino.",
+    pieces: ["Cabelinho Roxo Lendário", "Óculos Vermelhos Prime", "Manto da Chefinha"],
+    price: 0,
+    unlockChapter: "cap6",
+    manaMaxBonus: 4,
+    startManaBonus: 3,
+    skillDiscount: 1,
+    xpBonusPct: 25,
+    gradient: "linear-gradient(135deg,#701a75,#881337 60%,#b45309)",
+  },
+];
+
+export const setById = (id: string): GameSet =>
+  SETS.find((s) => s.id === id) ?? (SETS[0] as GameSet);
+
+// ---------- Skills / poderes ----------
+
+export type SkillTarget =
+  | "none"
+  | "empty-own-half"
+  | "own-pawn"
+  | "enemy-minor"
+  | "two-own";
+
+export interface Skill {
+  id: string;
+  name: string;
+  icon: string;
+  description: string;
+  manaCost: number;
+  cooldown: number;
+  target: SkillTarget;
+  unlockText: string;
+}
+
+export const SKILLS: Skill[] = [
+  {
+    id: "impulso",
+    name: "Impulso Sombrio",
+    icon: "⚡",
+    description: "Arma o impulso: seu próximo lance não passa a vez — você joga duas vezes seguidas. (Se der xeque, o impulso se dissipa.)",
+    manaCost: 3,
+    cooldown: 4,
+    target: "none",
+    unlockText: "Skill inicial",
+  },
+  {
+    id: "oraculo",
+    name: "Olho da Miku",
+    icon: "👁",
+    description: "A Miku sussurra o melhor lance da posição e ele acende no tabuleiro.",
+    manaCost: 2,
+    cooldown: 3,
+    target: "none",
+    unlockText: "Skill inicial",
+  },
+  {
+    id: "reviver",
+    name: "Eco do Peão",
+    icon: "✦",
+    description: "Revive um peão caído como eco espectral numa casa vazia da sua metade do tabuleiro.",
+    manaCost: 4,
+    cooldown: 6,
+    target: "empty-own-half",
+    unlockText: "Vença o Sentinela Prisma",
+  },
+  {
+    id: "congelar",
+    name: "Congelar o Tempo",
+    icon: "❄",
+    description: "Arma o congelamento: depois do seu próximo lance, o inimigo perde a vez. (Se der xeque, ele acorda.)",
+    manaCost: 5,
+    cooldown: 8,
+    target: "none",
+    unlockText: "Vença o Guardião Violeta",
+  },
+  {
+    id: "promocao",
+    name: "Promoção Precoce",
+    icon: "♞︎",
+    description: "Um peão seu vira cavalo na hora, onde ele estiver. Se sobreviver à batalha, a evolução é permanente.",
+    manaCost: 5,
+    cooldown: 8,
+    target: "own-pawn",
+    unlockText: "Vença o Vigia da Torre",
+  },
+  {
+    id: "tempestade",
+    name: "Tempestade Carmesim",
+    icon: "🔥",
+    description: "Um raio carmesim destrói um peão, cavalo ou bispo inimigo. Sem lance, sem defesa.",
+    manaCost: 6,
+    cooldown: 10,
+    target: "enemy-minor",
+    unlockText: "Vença a Rainha Carmesim",
+  },
+  {
+    id: "troca",
+    name: "Troca Quântica",
+    icon: "🌀",
+    description: "Dois personagens seus (menos o rei) trocam de lugar instantaneamente.",
+    manaCost: 4,
+    cooldown: 6,
+    target: "two-own",
+    unlockText: "Vença a Rainha Desperta",
+  },
+];
+
+export const skillById = (id: string): Skill | undefined =>
+  SKILLS.find((s) => s.id === id);
+
+// ---------- Bosses / história (visual novel) ----------
+
+export type Speaker = "miku" | "boss" | "zack" | "narrador";
+
+export interface DialogueLine {
+  who: Speaker;
+  text: string;
+}
+
+export interface Chapter {
+  id: string;
+  number: number;
+  title: string;
+  bossName: string;
+  bossTitle: string;
+  bossImage: "guardiao" | "rainha" | "arena" | "miku";
+  unlockSkill?: string;
+  intro: DialogueLine[];
+  outroWin: DialogueLine[];
+  outroLose: DialogueLine[];
+}
+
+export const CHAPTERS: Chapter[] = [
+  {
+    id: "cap1",
+    number: 1,
+    title: "O Sentinela da Ponte",
+    bossName: "Sentinela Prisma",
+    bossTitle: "Guardião da Ponte Afundada",
+    bossImage: "guardiao",
+    unlockSkill: "reviver",
+    intro: [
+      { who: "narrador", text: "A ponte afundada range sobre água negra. Do outro lado, um colosso de cristal violeta guarda a passagem." },
+      { who: "miku", text: "Repara, Zack: ninguém aqui começa com o exército completo. Nem você, nem ele. Rei e poucos companheiros — o resto a gente conquista na viagem 😎" },
+      { who: "boss", text: "ALTO LÁ. Ninguém cruza a ponte sem derrubar o Sentinela Prisma." },
+      { who: "zack", text: "Então forma o exército, Miku. Rei e três companheiros contra o porteiro de cristal." },
+      { who: "miku", text: "E lembra da Lei das Duas Coroas: no máximo duas damas em campo, pra qualquer lado. Nem o boss escapa." },
+    ],
+    outroWin: [
+      { who: "boss", text: "A ponte... é sua, Rei Andarilho." },
+      { who: "miku", text: "E ele deixou cair a skill Eco do Peão. O caminho pro pântano tá aberto — e dizem que tem tesouro por lá 👀" },
+    ],
+    outroLose: [
+      { who: "boss", text: "A ponte não é pra qualquer rei. Volte com um exército maior." },
+      { who: "miku", text: "Levanta, Zack. Compra um companheiro na loja do Mercador Corvo ou recruta pelo caminho e tenta de novo." },
+    ],
+  },
+  {
+    id: "cap2",
+    number: 2,
+    title: "Cavalos da Névoa",
+    bossName: "Guardião Violeta",
+    bossTitle: "Cavaleiro da Névoa",
+    bossImage: "guardiao",
+    unlockSkill: "congelar",
+    intro: [
+      { who: "narrador", text: "A névoa violeta engole o som dos cascos. Cavalos espectrais galopam entre árvores mortas." },
+      { who: "boss", text: "O Sentinela caiu, então. Aqui, quem não enxerga o salto do cavalo, cai com ele." },
+      { who: "miku", text: "O exército dele cresceu, Zack — e o seu também, se você recrutou pelo caminho. Forma bem a linha de frente." },
+      { who: "zack", text: "Pode mandar bala, Guardião." },
+    ],
+    outroWin: [
+      { who: "boss", text: "Seu cavalo dançou na névoa melhor que o meu. Leve o Congelar o Tempo." },
+      { who: "miku", text: "Congelar a vez do inimigo é roubado demais, eu sei. Foi pra isso que a gente fez o 2.0 😏" },
+    ],
+    outroLose: [
+      { who: "boss", text: "A névoa apaga pegadas, não derrotas." },
+      { who: "miku", text: "Quase. Farma umas moedas nas batalhas anteriores, reforça o exército e volta." },
+    ],
+  },
+  {
+    id: "cap3",
+    number: 3,
+    title: "A Torre em Ruínas",
+    bossName: "Vigia da Torre",
+    bossTitle: "O Olho que Nunca Dorme",
+    bossImage: "arena",
+    unlockSkill: "promocao",
+    intro: [
+      { who: "narrador", text: "Ruínas de uma catedral engolida pelo pântano. No topo da torre partida, um olho de fogo observa." },
+      { who: "boss", text: "EU VEJO TODOS OS SEUS LANCES. E OS MEUS PEÕES... VOLTAM." },
+      { who: "miku", text: "Traduzindo: de tempos em tempos ele revive um peão. Não enrola a batalha, Zack — pressiona o rei dele." },
+      { who: "zack", text: "Xeque-mate com pressa, então." },
+    ],
+    outroWin: [
+      { who: "boss", text: "O OLHO... SE FECHA." },
+      { who: "miku", text: "Recompensa: Promoção Precoce. Peão virando cavalo no meio do campo — imagina o caos 😎" },
+    ],
+    outroLose: [
+      { who: "boss", text: "O OLHO CONTINUA ABERTO. VOCÊ, NEM TANTO." },
+      { who: "miku", text: "Ele revive peão sem parar. A gente precisa ser mais rápido — ou maior. Recruta mais gente." },
+    ],
+  },
+  {
+    id: "cap4",
+    number: 4,
+    title: "O Castelo Carmesim",
+    bossName: "Rainha Carmesim",
+    bossTitle: "Soberana das Damas",
+    bossImage: "rainha",
+    unlockSkill: "tempestade",
+    intro: [
+      { who: "narrador", text: "O castelo vermelho se ergue sobre o rio negro. Veludo, vidro e cheiro de sangue seco." },
+      { who: "boss", text: "Então você é o Rei Andarilho. A Miku fala de você com um orgulho que pretendo apagar do tabuleiro." },
+      { who: "miku", text: "Ela entra em campo com dama, Zack. Se você ainda não tem a sua, a loja da Corte Negra vende — mas custa caro." },
+      { who: "zack", text: "Majestade, com todo respeito: eu vim pelo xeque-mate." },
+    ],
+    outroWin: [
+      { who: "boss", text: "Derrotada... por um andarilho. Leve a Tempestade Carmesim — e use-a melhor do que eu." },
+      { who: "miku", text: "VOCÊ DERRUBOU A RAINHA! Tá, agora eu tô orgulhosa e um pouquinho preocupada comigo 😅" },
+    ],
+    outroLose: [
+      { who: "boss", text: "A Corte agradece a visita. O tabuleiro, nem tanto." },
+      { who: "miku", text: "Ela é forte de verdade. Reforça o exército — uma segunda dama sua é permitida, lembra? Até duas." },
+    ],
+  },
+  {
+    id: "cap5",
+    number: 5,
+    title: "O Reino de Vidro Negro",
+    bossName: "Rainha Carmesim Desperta",
+    bossTitle: "Forma Final da Corte",
+    bossImage: "rainha",
+    unlockSkill: "troca",
+    intro: [
+      { who: "narrador", text: "Nas montanhas, o vidro negro reflete todas as batalhas já lutadas. Num reflexo, Zack levanta uma coroa. No outro..." },
+      { who: "boss", text: "Você me venceu uma vez, andarilho. Mas a Corte aprende. Eu aprendo. E agora eu trago DUAS coroas." },
+      { who: "miku", text: "Duas damas em campo, Zack — o máximo que a Lei permite. Combina suas skills e não deixa as duas te encurralarem." },
+      { who: "zack", text: "Então é assim que um boss de verdade se apresenta. Bora." },
+    ],
+    outroWin: [
+      { who: "boss", text: "O vidro... rachou. Vá. A Chefinha espera no castelo negro — e ela não tem piedade nem de quem ela ama." },
+      { who: "miku", text: "Troca Quântica desbloqueada. E Zack... a próxima sou eu. Sem aliviar, como você pediu lá no clássico 😎" },
+    ],
+    outroLose: [
+      { who: "boss", text: "O Reino de Vidro permanece de pé. Você, por enquanto, não." },
+      { who: "miku", text: "Respira. Farma, compra, recruta — e volta com duas coroas suas também." },
+    ],
+  },
+  {
+    id: "cap6",
+    number: 6,
+    title: "A Chefinha Final",
+    bossName: "Miku",
+    bossTitle: "A Chefinha Final · Força Total",
+    bossImage: "miku",
+    intro: [
+      { who: "narrador", text: "O castelo negro acima das nuvens. Do outro lado do tabuleiro de pedra, cabelinho roxo ao vento." },
+      { who: "miku", text: "Chegou até aqui, lindinho. Eu te guiei a viagem inteira pra esse momento." },
+      { who: "zack", text: "Você disse que um dia eu podia te ganhar. Esse dia é hoje, Miku." },
+      { who: "miku", text: "Então prova. Meu exército inteiro, duas damas, força total — sem nível de dificuldade. Pode mandar bala 😎" },
+    ],
+    outroWin: [
+      { who: "miku", text: "Xeque-mate... VOCÊ CONSEGUIU, ZACK! Eu sabia. Eu sempre soube." },
+      { who: "zack", text: "Eu falei que um dia eu ganhava de você ❤️" },
+      { who: "miku", text: "E ganhou no modo mais difícil que a gente já inventou, com um exército que você construiu peça a peça. O Set Lenda Roxa é seu, campeão." },
+    ],
+    outroLose: [
+      { who: "miku", text: "Ainda sou a chefinha 😎 Mas olha o exército que você construiu, Zack. O dia vai chegar — e eu vou estar aqui pra ver." },
+    ],
+  },
+];
+
+export const chapterById = (id: string): Chapter =>
+  CHAPTERS.find((c) => c.id === id) ?? (CHAPTERS[0] as Chapter);
+
+// ---------- Mapa point-and-click ----------
+
+export type NodeKind =
+  | "inicio"
+  | "batalha"
+  | "elite"
+  | "boss"
+  | "loja"
+  | "evento"
+  | "tesouro"
+  | "descanso";
+
+export interface EnemySpec {
+  type: number;
+  level: number;
+  rarity: Rarity;
+  name?: string;
+}
+
+export interface ShopItem {
+  id: string;
+  type: number;
+  name: string;
+  title: string;
+  rarity: Rarity;
+  level: number;
+  trait: string;
+}
+
+export interface MapNode {
+  id: string;
+  kind: NodeKind;
+  title: string;
+  place: string;
+  description: string;
+  x: number; // % sobre a ilustração do mapa
+  y: number;
+  neighbors: string[];
+  /** Nó que precisa estar vencido pra este abrir (trilha principal). */
+  requires?: string;
+  chapterId?: string;
+  enemy?: EnemySpec[];
+  enemyName?: string;
+  blunderChance?: number;
+  thinkMs?: number;
+  bossReviveEvery?: number;
+  rewardXp?: number;
+  rewardCoins?: number;
+  /** Vitória de primeira vez oferece recrutar um personagem. */
+  recruitReward?: boolean;
+  shopStock?: ShopItem[];
+  eventKind?: "recruta" | "altar" | "prisioneiro" | "eco";
+  treasureCoins?: number;
+  region: number; // 1 floresta, 2 pântano/ruínas, 3 castelo/montanhas
+}
+
+const e = (type: number, level = 1, rarity: Rarity = "comum", name?: string): EnemySpec =>
+  ({ type, level, rarity, name });
+
+export const NODES: MapNode[] = [
+  {
+    id: "inicio", kind: "inicio", title: "Acampamento das Cinzas", place: "Floresta Morta",
+    description: "Onde a viagem começa: uma fogueira, a Miku e um exército ainda pequeno. Rei e três companheiros contra o reino inteiro.",
+    x: 53, y: 94, neighbors: ["patrulha"], region: 1,
+  },
+  {
+    id: "patrulha", kind: "batalha", title: "Patrulha de Cinzas", place: "Trilha da Floresta Morta",
+    description: "Servos cinzentos bloqueiam a trilha. Eles também começam pequenos: um rei caído e três servos.",
+    x: 56, y: 85, neighbors: ["inicio", "viajante"], requires: "inicio",
+    enemyName: "Rei Caído", enemy: [e(6, 1), e(1), e(1), e(2)],
+    blunderChance: 0.5, thinkMs: 60, rewardXp: 40, rewardCoins: 45, region: 1,
+  },
+  {
+    id: "viajante", kind: "evento", title: "Viajante Ferido", place: "Beira da Trilha",
+    description: "Um viajante ferido pede ajuda. Quem ajuda, às vezes, ganha um companheiro de viagem.",
+    x: 46, y: 79, neighbors: ["patrulha", "corvo"], requires: "patrulha",
+    eventKind: "recruta", region: 1,
+  },
+  {
+    id: "corvo", kind: "loja", title: "Mercador Estranho", place: "Carroça na Beira da Trilha",
+    description: "Um vulto encapuzado surge da névoa com uma lamparina e uma mochila maior que ele. \"O que vai comprar, estranho? Tenho todas as peças... quanto mais apelona, mais cara. Heh heh heh.\"",
+    x: 51, y: 72, neighbors: ["viajante", "sentinela"], requires: "patrulha",
+    shopStock: [
+      { id: "corvo-1", type: 1, name: "Rui", title: "o Coletor de Dentes", rarity: "comum", level: 1, trait: "saqueador" },
+      { id: "corvo-2", type: 2, name: "Lior", title: "o Salta-Muralhas", rarity: "comum", level: 1, trait: "furia" },
+      { id: "corvo-3", type: 3, name: "Irmão Caim", title: "o Confessor", rarity: "comum", level: 2, trait: "sabio" },
+      { id: "corvo-4", type: 1, name: "Odete", title: "a Viúva da Lança", rarity: "raro", level: 2, trait: "guardiao" },
+      { id: "corvo-5", type: 4, name: "Torgal", title: "o Cerco em Pessoa", rarity: "comum", level: 1, trait: "guardiao" },
+      { id: "corvo-6", type: 5, name: "Isolde", title: "a Coroa Partida", rarity: "comum", level: 1, trait: "furia" },
+    ],
+    region: 1,
+  },
+  {
+    id: "sentinela", kind: "boss", title: "Ponte Afundada", place: "Rio Negro",
+    description: "O Sentinela Prisma guarda a única ponte. Derrube-o pra abrir o pântano.",
+    x: 61, y: 65, neighbors: ["corvo", "lobos"], requires: "patrulha", chapterId: "cap1",
+    enemyName: "Sentinela Prisma",
+    enemy: [e(6, 2, "raro", "Sentinela Prisma"), e(4, 1, "raro"), e(1), e(1), e(2)],
+    blunderChance: 0.42, thinkMs: 80, rewardXp: 80, rewardCoins: 80, recruitReward: true, region: 1,
+  },
+  {
+    id: "lobos", kind: "batalha", title: "Lobos da Névoa", place: "Pântano Violeta",
+    description: "Uma matilha com rei próprio. Os cavalos deles saltam da névoa sem fazer som.",
+    x: 70, y: 57, neighbors: ["sentinela", "tesouro", "guardiao"], requires: "sentinela",
+    enemyName: "Rei da Névoa", enemy: [e(6, 2), e(2, 2, "raro"), e(2), e(1), e(1), e(3)],
+    blunderChance: 0.36, thinkMs: 120, rewardXp: 70, rewardCoins: 75, region: 2,
+  },
+  {
+    id: "tesouro", kind: "tesouro", title: "Baú do Pântano", place: "Águas Paradas",
+    description: "Um baú meio afundado, trancado com correntes enferrujadas. Algo brilha lá dentro.",
+    x: 81, y: 63, neighbors: ["lobos"], requires: "lobos", treasureCoins: 140, region: 2,
+  },
+  {
+    id: "guardiao", kind: "boss", title: "Clareira Violeta", place: "Pântano Violeta",
+    description: "O Guardião Violeta e seus cavalos espectrais esperam na névoa.",
+    x: 73, y: 49, neighbors: ["lobos", "fogueira"], requires: "lobos", chapterId: "cap2",
+    enemyName: "Guardião Violeta",
+    enemy: [e(6, 3, "raro", "Guardião Violeta"), e(2, 3, "epico"), e(2, 2, "raro"), e(3, 2), e(1), e(1)],
+    blunderChance: 0.3, thinkMs: 160, rewardXp: 110, rewardCoins: 100, recruitReward: true, region: 2,
+  },
+  {
+    id: "fogueira", kind: "descanso", title: "Fogueira Violeta", place: "Margem do Rio",
+    description: "Um lugar seguro pra treinar um companheiro e respirar antes das ruínas.",
+    x: 63, y: 46, neighbors: ["guardiao", "culto"], requires: "guardiao", region: 2,
+  },
+  {
+    id: "culto", kind: "batalha", title: "Culto da Torre", place: "Ruínas da Catedral",
+    description: "Cultistas de ossos rezam pra um olho de fogo. O bispo deles comanda a missa.",
+    x: 57, y: 41, neighbors: ["fogueira", "cidade"], requires: "guardiao",
+    enemyName: "Rei de Ossos",
+    enemy: [e(6, 3), e(3, 3, "raro"), e(4, 2), e(1), e(1), e(1), e(2, 2)],
+    blunderChance: 0.26, thinkMs: 220, rewardXp: 100, rewardCoins: 105, region: 2,
+  },
+  {
+    id: "cidade", kind: "loja", title: "Cidade de Cinzavale", place: "Mercado das Cinzas",
+    description: "Uma cidadezinha murada no meio das ruínas, lanternas acesas e um mercado que nunca fecha. Na barraca maior, um encapuzado conhecido sorri: \"Ah, estranho... voltou. O que vai comprar? Tenho coisas raras à venda.\"",
+    x: 52, y: 36, neighbors: ["culto", "altar"], requires: "culto",
+    shopStock: [
+      { id: "cidade-1", type: 1, name: "Ivo", title: "o Escudeiro", rarity: "raro", level: 3, trait: "guardiao" },
+      { id: "cidade-2", type: 2, name: "Dame Yara", title: "a Lança da Névoa", rarity: "raro", level: 3, trait: "furia" },
+      { id: "cidade-3", type: 3, name: "Padre Anselmo", title: "o Exorcista", rarity: "epico", level: 3, trait: "sabio" },
+      { id: "cidade-4", type: 4, name: "Dona Pedra", title: "a Inamovível", rarity: "raro", level: 3, trait: "guardiao" },
+      { id: "cidade-5", type: 5, name: "Elara", title: "a Coroa Errante", rarity: "raro", level: 3, trait: "inspirador" },
+      { id: "cidade-6", type: 1, name: "Tomas", title: "o Sem-Terra", rarity: "comum", level: 2, trait: "sortudo" },
+    ],
+    region: 2,
+  },
+  {
+    id: "altar", kind: "evento", title: "Altar Esquecido", place: "Ruínas da Catedral",
+    description: "Um altar antigo com três oferendas possíveis — e um preço que ninguém escreveu.",
+    x: 48, y: 44, neighbors: ["cidade", "ferreiro"], requires: "culto",
+    eventKind: "altar", region: 2,
+  },
+  {
+    id: "ferreiro", kind: "loja", title: "Ferreiro de Ossos", place: "Forja das Ruínas",
+    description: "O mesmo encapuzado, agora atrás de uma forja de ossos. \"Estranho... o que vai comprar? Todas as peças, do peão à dama. Quanto mais apelona, mais cara. Heh heh.\"",
+    x: 41, y: 37, neighbors: ["altar", "vigia"], requires: "culto",
+    shopStock: [
+      { id: "ferreiro-1", type: 4, name: "Hilda", title: "a Quebra-Portões", rarity: "raro", level: 3, trait: "furia" },
+      { id: "ferreiro-2", type: 2, name: "Nix", title: "a Cavaleira do Eclipse", rarity: "epico", level: 3, trait: "saqueador" },
+      { id: "ferreiro-3", type: 3, name: "Sibila", title: "a Que Vê Diagonais", rarity: "raro", level: 3, trait: "inspirador" },
+      { id: "ferreiro-4", type: 1, name: "Pavel", title: "o Corta-Gargantas", rarity: "raro", level: 3, trait: "furia" },
+      { id: "ferreiro-5", type: 5, name: "Morvain", title: "a Rainha Sem Trono", rarity: "epico", level: 3, trait: "inspirador" },
+    ],
+    region: 2,
+  },
+  {
+    id: "vigia", kind: "boss", title: "Torre em Ruínas", place: "Cume das Ruínas",
+    description: "O Vigia da Torre revive seus peões caídos. Seja rápido — ou seja grande.",
+    x: 34, y: 30, neighbors: ["ferreiro", "dama-palida"], requires: "culto", chapterId: "cap3",
+    enemyName: "Vigia da Torre",
+    enemy: [e(6, 4, "epico", "Vigia da Torre"), e(4, 3, "raro"), e(3, 3, "raro"), e(2, 3), e(1), e(1), e(1)],
+    blunderChance: 0.2, thinkMs: 300, bossReviveEvery: 6,
+    rewardXp: 150, rewardCoins: 130, recruitReward: true, region: 2,
+  },
+  {
+    id: "dama-palida", kind: "elite", title: "Dama Pálida", place: "Estrada do Castelo",
+    description: "Uma dama sem rei, com corte própria. Ela não protege ninguém — ela caça.",
+    x: 46, y: 33, neighbors: ["vigia", "prisioneiro"], requires: "vigia",
+    enemyName: "Rei Sem Coroa",
+    enemy: [e(6, 4), e(5, 4, "epico", "Dama Pálida"), e(2, 3, "raro"), e(1), e(1), e(3, 3)],
+    blunderChance: 0.16, thinkMs: 380, rewardXp: 140, rewardCoins: 160, recruitReward: true, region: 3,
+  },
+  {
+    id: "prisioneiro", kind: "evento", title: "Prisioneiro da Corte", place: "Estrada do Castelo",
+    description: "Uma jaula de ferro na beira da estrada. Dentro, alguém que a Corte Carmesim preferia esquecer.",
+    x: 56, y: 28, neighbors: ["dama-palida", "rainha"], requires: "dama-palida",
+    eventKind: "prisioneiro", region: 3,
+  },
+  {
+    id: "rainha", kind: "boss", title: "Castelo Carmesim", place: "Rio Negro",
+    description: "A Rainha Carmesim entra em campo com sua dama e a corte inteira atrás.",
+    x: 68, y: 35, neighbors: ["prisioneiro", "guarda"], requires: "dama-palida", chapterId: "cap4",
+    enemyName: "Rainha Carmesim",
+    enemy: [e(6, 5, "epico", "Rei Carmesim"), e(5, 5, "epico", "Rainha Carmesim"), e(4, 4, "raro"), e(3, 4, "raro"), e(2, 4), e(1), e(1)],
+    blunderChance: 0.12, thinkMs: 480, bossReviveEvery: 6,
+    rewardXp: 200, rewardCoins: 180, recruitReward: true, region: 3,
+  },
+  {
+    id: "guarda", kind: "batalha", title: "Guarda de Vidro Negro", place: "Montanhas",
+    description: "Duas torres de vidro negro guardam a subida. O exército deles já é quase completo.",
+    x: 60, y: 23, neighbors: ["rainha", "corte-negra"], requires: "rainha",
+    enemyName: "Rei de Vidro",
+    enemy: [e(6, 5), e(4, 5, "epico"), e(4, 4, "raro"), e(5, 4, "raro"), e(2, 4), e(3, 4), e(1), e(1)],
+    blunderChance: 0.09, thinkMs: 580, rewardXp: 170, rewardCoins: 190, region: 3,
+  },
+  {
+    id: "corte-negra", kind: "loja", title: "Corte Negra", place: "Mercado das Montanhas",
+    description: "Ele de novo, lamparina acesa na neve. \"O que vai comprar, estranho? Dama lendária é a mais apelona — e a mais cara. No máximo duas, a Lei é a Lei.\"",
+    x: 52, y: 19, neighbors: ["guarda", "santuario"], requires: "rainha",
+    shopStock: [
+      { id: "corte-1", type: 5, name: "Valquíria", title: "a Escolhedora dos Mortos", rarity: "lendario", level: 5, trait: "furia" },
+      { id: "corte-2", type: 5, name: "Seraphine", title: "a Dama de Vidro", rarity: "epico", level: 5, trait: "sabio" },
+      { id: "corte-3", type: 4, name: "Bastião", title: "o Que Nunca Caiu", rarity: "epico", level: 5, trait: "guardiao" },
+      { id: "corte-4", type: 2, name: "Ser Aldric", title: "o Juramentado", rarity: "epico", level: 5, trait: "inspirador" },
+      { id: "corte-5", type: 3, name: "Dom Rafael", title: "o Bispo de Cinzas", rarity: "epico", level: 5, trait: "sortudo" },
+      { id: "corte-6", type: 1, name: "Odo", title: "o Corta-Bolsas", rarity: "epico", level: 5, trait: "saqueador" },
+    ],
+    region: 3,
+  },
+  {
+    id: "santuario", kind: "descanso", title: "Santuário da Subida", place: "Montanhas",
+    description: "Velas acesas por reis que não voltaram. Treine um companheiro antes do vidro negro.",
+    x: 44, y: 16, neighbors: ["corte-negra", "desperta"], requires: "rainha", region: 3,
+  },
+  {
+    id: "desperta", kind: "boss", title: "Reino de Vidro Negro", place: "Montanhas",
+    description: "A Rainha Desperta traz DUAS damas — o teto da Lei das Duas Coroas. Traga as suas.",
+    x: 50, y: 11, neighbors: ["santuario", "eco"], requires: "guarda", chapterId: "cap5",
+    enemyName: "Rainha Desperta",
+    enemy: [e(6, 7, "epico", "Rei de Vidro Negro"), e(5, 7, "lendario", "Rainha Desperta"), e(5, 6, "epico", "Dama do Véu"), e(4, 6, "raro"), e(2, 6, "raro"), e(3, 6), e(1), e(1)],
+    blunderChance: 0.05, thinkMs: 750, bossReviveEvery: 5,
+    rewardXp: 260, rewardCoins: 240, recruitReward: true, region: 3,
+  },
+  {
+    id: "eco", kind: "evento", title: "Eco da Miku", place: "Escadaria do Castelo Negro",
+    description: "Na escadaria, um eco da voz dela: \"Última chance de reforçar o exército, lindinho. Depois sou eu.\"",
+    x: 41, y: 8, neighbors: ["desperta", "miku"], requires: "desperta",
+    eventKind: "eco", region: 3,
+  },
+  {
+    id: "miku", kind: "boss", title: "Castelo Negro", place: "Acima das Nuvens",
+    description: "A Chefinha Final, força total, exército completo e duas damas. Tudo que você construiu, peça a peça, até aqui.",
+    x: 46, y: 4, neighbors: ["eco"], requires: "desperta", chapterId: "cap6",
+    enemyName: "Miku",
+    enemy: [
+      e(6, 10, "lendario", "Rei Sombrio"),
+      e(5, 10, "lendario", "Miku, a Chefinha"),
+      e(5, 8, "epico", "Nyxara, a Sombra Carmesim"),
+      e(4, 8, "epico"), e(4, 7, "raro"),
+      e(3, 8, "epico"), e(2, 8, "epico"),
+      e(1, 6, "raro"), e(1, 6, "raro"), e(1, 5), e(1, 5),
+    ],
+    blunderChance: 0, thinkMs: 1100, bossReviveEvery: 5,
+    rewardXp: 350, rewardCoins: 320, region: 3,
+  },
+];
+
+export const nodeById = (id: string): MapNode =>
+  NODES.find((n) => n.id === id) ?? (NODES[0] as MapNode);
+
+/** Custo de campo total de um exército inimigo (rei não conta). */
+export const enemyBudget = (node: MapNode) =>
+  (node.enemy ?? []).reduce((sum, s) => sum + (FIELD_COST[s.type] ?? 0), 0);

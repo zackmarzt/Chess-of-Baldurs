@@ -1,0 +1,8 @@
+{
+  "description": "A chess game where the user plays against Miku, his AI companion, with a full board, legal moves and saved game state.",
+  "entry": "client/dist/index.html",
+  "name": "Xadrez com a Miku",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "xadrez-com-a-miku"
+}
