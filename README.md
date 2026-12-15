@@ -44,21 +44,21 @@ Um RPG dark de xadrez, à luz de velas:
 - **Cada peça é um personagem e uma carta de pergaminho**, com retrato, nome, raridade, nível, traço e um **poder próprio em destaque** — montar a equipe pela combinação de poderes é o coração do jogo (tem filtro por poder no Exército e seção "Poderes da equipe").
 - **Ninguém começa com o exército completo**: você começa só com o rei (obrigatório) + 3 companheiros à sua escolha — e os inimigos também começam pequenos, crescendo até o exército completo da Rainha Sombria.
 - **Mapa point-and-click com 29 lugares** e 3 rotas alternativas (Bosque dos Enforcados, Rio de Sangue, Passagem dos Ossos), com desvios de tesouro e descanso, regiões nomeadas, objetivo sempre visível e o perigo de cada lugar. Todo lugar tem conversa de chegada em visual novel.
-- **18 sublocais em cinco áreas**. Use **Explorar** no Acampamento das Cinzas, no Entreposto do Corvo, no Bairro das Forjas e na Corte Negra. Em Cinzavale, use **Entrar na cidade**. Selecione um ponto numerado ou o nome do local. A loja continua disponível pelo Mercador.
-- **A oitava voz** é uma história opcional de Cinzavale. Investigue a taverna, o arquivo e o templo, anote as três pistas e visite o campanário. A decisão final fica registrada e muda conversas posteriores. Os eventos usam marcadores em `map.claimed` sem alterar moedas, XP ou desbloqueios de batalha.
 - **Mercador Estranho** estilo Resident Evil 4 — *"O que vai comprar, estranho?"* — vendendo **todas as peças**, com preço proporcional ao poder (peão 45 moedas até a dama apelona por 450), inclusive na Cidade de Cinzavale. Peças também podem ser encontradas/recrutadas pela viagem, e dá para ter **mais de uma dama** em jogo.
 - **Lei das Duas Coroas**: equilíbrio sagrado — no máximo **2 damas em campo por lado**, valendo para formação, compra, recrutamento e promoção. Três damas é proibido.
 - **Miku, a Rainha Sombria**: coroa negra, cabelinho roxo, olhos brilhando atrás dos óculos vermelhos. Ela aparece nos diálogos, observa você no mapa e é a própria dama na batalha final (capítulo 6, "A Rainha Sombria"), jogando com força total.
 - **Visual dark estilo Inscryption**: cabana à luz de velas, madeira + âmbar + verde-fósforo, grão de filme, vela tremulando e tabuleiro sobre a mesa com caveira. Tela de batalha fixa, tabuleiro no topo e maior, comandante inimigo provocando durante a batalha.
-- História em **visual novel**, tabuleiro 3D com câmera ajustável (2D, 3D e Imersivo), progressão com XP, níveis e moedas, sets equipáveis e skills com mana.
+- História em **visual novel com escolhas** (incluindo a quest opcional "A oitava voz", com dois finais), progressão com XP, níveis e moedas, sets equipáveis e skills com mana.
+- **Tabuleiro 3D de madeira com peças esculpidas** (three.js) na formação e na batalha, com fallback 2D sem WebGL2 — e **mapa ilustrado das Terras Sombrias** com exploração de sublocais em 5 distritos (Acampamento, Entreposto do Corvo, Cinzavale, Bairro das Forjas e Corte Negra).
+- **Profundidade de roguelike**: 9 relíquias com draft 1-de-3 ao vencer elite/boss, 4 itens consumíveis, 11 Missões da Rainha Sombria, pactos da mesa pré-batalha, sinergia de poderes, aura do rei, combo de capturas, casas de terreno, reserva que entra no meio da batalha, fúria do boss, intenção do inimigo telegrafada, Ritual de Fusão, forja arriscada, serviços do mercador, modo Vela Negra pós-Miku e som do jogo.
 
 ## O que tem aqui
 
 - `client/src/App.tsx` — entrada do Space (Chess of Baldurs)
-- `client/src/RpgMode.tsx` — o jogo (mapa, batalhas, loja, visual novel, cartas)
-- `client/src/Atlas.tsx` e `CampaignMap.tsx` — mapa vetorial integrado, sem depender de uma imagem externa
-- `client/src/ChessTable.tsx`, `chessModels.ts` e `tableScene.ts` — tabuleiro em Three.js com modo 2D quando WebGL 2 não estiver disponível
-- `client/src/chronicles.ts`, `Storybook.tsx` e `StoryArt.tsx` — sublocais, cenas, escolhas e ilustrações de diálogo
+- `client/src/RpgMode.tsx` — o jogo (mapa, batalhas, loja, visual novel, cartas, relíquias, missões)
+- `client/src/Atlas.tsx` / `client/src/CampaignMap.tsx` — mapa ilustrado das Terras Sombrias e exploração de sublocais
+- `client/src/ChessTable.tsx` / `client/src/tableScene.ts` / `client/src/chessModels.ts` — tabuleiro 3D de madeira (three.js)
+- `client/src/Storybook.tsx` / `client/src/StoryArt.tsx` / `client/src/chronicles.ts` — diálogos com escolhas e a quest "A oitava voz"
 - `client/src/chess.ts` — motor de xadrez (regras, busca alfa-beta, livro de aberturas)
 - `client/src/rpg-data.ts` — dados da campanha (personagens, lugares do mapa, preços, poderes)
 - `client/src/theme.css` — tema dark da cabana

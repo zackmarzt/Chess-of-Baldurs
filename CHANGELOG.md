@@ -1,5 +1,27 @@
 # Changelog — Chess of Baldurs
 
+## 3.0.0 — 2026-12-15
+
+Mescla de dois ramos de desenvolvimento: o tabuleiro 3D e o mundo explorável que o Zack construiu testando o ChatGPT no Astra, unidos aos sistemas de profundidade da "missão da noite" da Miku. Um jogo só, bem maior.
+
+Do ramo do Zack (Astra):
+
+- **Tabuleiro 3D de madeira com peças esculpidas** (three.js) na formação e na batalha, com fallback 2D quando não há WebGL2.
+- **Mapa ilustrado das Terras Sombrias** (atlas vetorial com selos, estradas e pinheiros, sem depender de imagem externa).
+- **Exploração de sublocais em 5 distritos** — Acampamento, Entreposto do Corvo, Cinzavale, Bairro das Forjas e Corte Negra — com 18 sublocais para visitar dentro das áreas do mapa.
+- **Diálogos visual novel com escolhas**, incluindo a quest opcional **"A oitava voz"** em Cinzavale, com dois finais.
+
+Da missão da noite (pesquisa em Inscryption, Slay the Spire, Shotgun King e Gambonanza):
+
+- **Mapa limpo de pergaminho estilo Wetlands** e **UI minimalista** (cabeçalho só com stats, abas sublinhadas, objetivo em uma linha) — sem minimalismo na gameplay.
+- **9 relíquias** com draft 1-de-3 ao vencer elite/boss; **4 itens consumíveis** na mochila.
+- **11 Missões da Rainha Sombria** com recompensas resgatáveis.
+- **Pactos da mesa** pré-batalha (risco e recompensa), **sinergia de poderes**, **aura do rei** e **combo de capturas**.
+- **Casas de terreno** no tabuleiro, **reserva que entra no meio da batalha**, **fúria do boss** e **intenção do inimigo telegrafada**.
+- **Ritual de Fusão**, **forja arriscada** e **serviços do mercador**.
+- **Vela Negra** (modo pós-Miku, para continuar depois da batalha final) e **som do jogo**.
+- Progresso preservado na mescla: campanha, exército, moedas, relíquias, itens e missões continuam salvos (migration 0005 / meta_json).
+
 ## 2.0.0 — 2026-12-15
 
 Foco total no RPG e visual refeito:

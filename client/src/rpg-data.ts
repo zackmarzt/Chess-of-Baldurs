@@ -35,6 +35,14 @@ export interface RpgProgress {
   wins: number;
   army: Character[];
   map: MapState;
+  /** Relíquias permanentes (draft ao vencer elite/boss pela 1ª vez). */
+  relics: string[];
+  /** Itens consumíveis da mochila: id -> quantidade. */
+  items: Record<string, number>;
+  /** Missões já resgatadas. */
+  missions: string[];
+  /** Vela Negra: dificuldade extra pós-Miku (0-3). */
+  ascension: number;
 }
 
 export const DEFAULT_PROGRESS: RpgProgress = {
@@ -49,6 +57,10 @@ export const DEFAULT_PROGRESS: RpgProgress = {
   wins: 0,
   army: [],
   map: { currentNode: "inicio", cleared: [], claimed: [] },
+  relics: [],
+  items: { vela: 1 },
+  missions: [],
+  ascension: 0,
 };
 
 /** XP total necessário pra estar no nível `level` (nível 1 = 0 XP). */
@@ -1089,3 +1101,103 @@ export const BATTLE_TAUNTS: Record<string, string[]> = {
   mikuVitoria: ["Xeque-mate... VOCÊ CONSEGUIU, ZACK! Eu sabia. Eu sempre soube ❤️"],
   mikuDerrota: ["Ainda sou a chefinha 😎 Mas olha o exército que você construiu. O dia vai chegar."],
 };
+
+// ---------- Relíquias (passivas permanentes, draft 1 de 3) ----------
+// Inspirado nas relíquias de Slay the Spire e nos sigilos/totens de
+// Inscryption: vencer elite ou boss pela primeira vez oferece escolher
+// 1 de 3 relíquias. Cada uma muda como você monta o exército e luta.
+
+export interface Relic {
+  id: string;
+  name: string;
+  icon: string;
+  description: string;
+}
+
+export const RELICS: Relic[] = [
+  { id: "vela-eterna", name: "Vela Eterna", icon: "🕯", description: "+1 de mana inicial em toda batalha. A chama nunca apaga." },
+  { id: "coracao-ossos", name: "Coração de Ossos", icon: "💀", description: "Quando um personagem seu cai, +1 de mana. Dos ossos, poder." },
+  { id: "dente-ouro", name: "Dente de Ouro", icon: "🦷", description: "Suas capturas saqueiam +4 moedas extras." },
+  { id: "espelho-vidro", name: "Espelho de Vidro Negro", icon: "🪞", description: "Suas skills custam -1 de mana (mínimo 1)." },
+  { id: "bolsa-mercador", name: "Bolsa do Mercador", icon: "👛", description: "Personagens e itens 15% mais baratos em qualquer loja." },
+  { id: "coroa-partida", name: "Coroa Partida", icon: "👑", description: "+1 de orçamento de campo. Cabe mais um pesado na formação." },
+  { id: "olho-corvo", name: "Olho do Corvo", icon: "🐦‍⬛", description: "+25% de XP de batalha. O corvo vê o que você aprendeu." },
+  { id: "chave-cripta", name: "Chave da Cripta", icon: "🗝", description: "Baús de tesouro rendem +60 moedas extras." },
+  { id: "totem-alcateia", name: "Totem da Alcateia", icon: "🐺", description: "Cada cavalo em campo (até 2) gera +1 de mana inicial." },
+];
+
+export const relicById = (id: string): Relic | undefined =>
+  RELICS.find((r) => r.id === id);
+
+// ---------- Itens consumíveis (a mochila da cabana) ----------
+// Poções de uso único, compradas do Mercador Estranho e usadas na
+// batalha sem gastar o lance. Guardar pra emergência ou gastar cedo:
+// a decisão é do rei.
+
+export interface GameItem {
+  id: string;
+  name: string;
+  icon: string;
+  description: string;
+  price: number;
+}
+
+export const ITEMS: GameItem[] = [
+  { id: "vela", name: "Vela de Cera", icon: "🕯", description: "+3 de mana na hora, sem gastar o lance.", price: 40 },
+  { id: "fumaca", name: "Fumaça da Cabana", icon: "🌫", description: "Depois do seu próximo lance, o inimigo perde a vez (se der xeque, ele acorda).", price: 90 },
+  { id: "eco-frasco", name: "Eco Engarrafado", icon: "🧪", description: "Revive um peão eco numa casa vazia da sua metade do tabuleiro.", price: 120 },
+  { id: "raio", name: "Raio Carmesim", icon: "🔥", description: "Destrói um peão, cavalo ou bispo inimigo. Sem lance, sem defesa.", price: 180 },
+];
+
+export const itemById = (id: string): GameItem | undefined =>
+  ITEMS.find((i) => i.id === id);
+
+// ---------- Missões da Rainha Sombria ----------
+// Objetivos de campanha com recompensa resgatável no Exército. A Miku
+// observa, provoca e paga quem cumpre.
+
+export interface Mission {
+  id: string;
+  title: string;
+  description: string;
+  rewardCoins?: number;
+  rewardXp?: number;
+  rewardItem?: string;
+}
+
+export const MISSIONS: Mission[] = [
+  { id: "primeira-vitoria", title: "Primeiro sangue", description: "Vença sua primeira batalha.", rewardCoins: 50 },
+  { id: "cacador", title: "Caçador de reis", description: "Vença 5 batalhas.", rewardCoins: 120 },
+  { id: "exercito-6", title: "Bando formado", description: "Tenha 6 personagens no exército.", rewardCoins: 80 },
+  { id: "exercito-10", title: "Legião sombria", description: "Tenha 10 personagens no exército.", rewardItem: "eco-frasco" },
+  { id: "duas-coroas", title: "Lei das Duas Coroas", description: "Tenha 2 damas no exército.", rewardCoins: 150 },
+  { id: "boss-1", title: "Derrubou o primeiro", description: "Vença o primeiro boss (Sentinela Prisma).", rewardItem: "fumaca" },
+  { id: "boss-3", title: "Metade do reino", description: "Vença 3 bosses.", rewardCoins: 200 },
+  { id: "nivel-5", title: "Rei experiente", description: "Alcance o nível 5.", rewardCoins: 150 },
+  { id: "lendario", title: "Lenda viva", description: "Recrute ou compre um personagem lendário.", rewardItem: "raio" },
+  { id: "reliquias-3", title: "Colecionador da cabana", description: "Colete 3 relíquias.", rewardCoins: 200 },
+  { id: "rainha", title: "A Rainha caiu", description: "Derrote a Miku, a Rainha Sombria.", rewardCoins: 500, rewardXp: 200 },
+];
+
+export const missionById = (id: string): Mission | undefined =>
+  MISSIONS.find((m) => m.id === id);
+
+// ---------- Pactos da mesa (escolha pré-batalha) ----------
+// No espírito de Shotgun King: todo buff seu vem com um preço do outro
+// lado da mesa. Escolhe na formação, vale só pra aquela batalha.
+
+export type Pact = "nenhum" | "sangue" | "ganancia" | "gloria";
+
+export interface PactInfo {
+  id: Pact;
+  name: string;
+  icon: string;
+  description: string;
+}
+
+export const PACTS: PactInfo[] = [
+  { id: "nenhum", name: "Sem pacto", icon: "♟", description: "Batalha limpa, sem preço." },
+  { id: "sangue", name: "Pacto de Sangue", icon: "🩸", description: "+3 de mana inicial · o inimigo ganha um peão eco." },
+  { id: "ganancia", name: "Pacto da Ganância", icon: "🪙", description: "+70 moedas se vencer · -1 de mana inicial." },
+  { id: "gloria", name: "Pacto da Glória", icon: "👑", description: "+50% de XP · o inimigo erra metade das vezes." },
+];

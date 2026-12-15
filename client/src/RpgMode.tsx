@@ -48,6 +48,10 @@ import {
 } from "./chess";
 import {
   BATTLE_TAUNTS,
+  ITEMS,
+  MISSIONS,
+  PACTS,
+  RELICS,
   CHAPTERS,
   CLASS_NAME,
   DEFAULT_PROGRESS,
@@ -66,11 +70,13 @@ import {
   charXpForLevel,
   enemyBudget,
   fieldBudget,
+  itemById,
   fieldSlots,
   levelFromXp,
   nodeById,
   nodeDialogue,
   priceOf,
+  relicById,
   setById,
   skillById,
   skillSlots,
@@ -79,6 +85,8 @@ import {
   type Character,
   type Chapter,
   type MapNode,
+  type Mission,
+  type Pact,
   type Rarity,
   type RpgProgress,
   type Skill,
@@ -200,10 +208,17 @@ interface Battle {
   capturesById: Record<string, number>;
   fallenIds: string[];
   promoted: Record<string, number>;
+  pact: Pact;
+  /** Reserva já entrou nesta batalha (1x por batalha, 4 de mana). */
+  reserveUsed: boolean;
+  /** Casas especiais do terreno: quadrado -> "ouro" | "mana" | "sangue". */
+  terrain: Record<number, string>;
+  captureStreak: number;
+  bossEnraged: boolean;
 }
 
 type View = "map" | "army" | "shop" | "story" | "deploy" | "battle";
-type Buff = "mana" | "coins";
+
 
 const BATTLE_KEY = "xadrez-rpg-batalha-v2";
 
@@ -215,6 +230,11 @@ function loadSavedBattle(): Battle | null {
     if (!Array.isArray(parsed.board) || parsed.board.length !== 64) return null;
     if (!Array.isArray(parsed.ids) || parsed.ids.length !== 64) return null;
     if (!NODES.some((n) => n.id === parsed.nodeId)) return null;
+    if (!parsed.pact) parsed.pact = "nenhum";
+    if (parsed.reserveUsed === undefined) parsed.reserveUsed = false;
+    if (!parsed.terrain) parsed.terrain = {};
+    if (!parsed.captureStreak) parsed.captureStreak = 0;
+    if (parsed.bossEnraged === undefined) parsed.bossEnraged = false;
     return parsed;
   } catch {
     return null;
@@ -369,6 +389,16 @@ function sanitizeProgress(p: RpgProgress): RpgProgress {
       rarity: "lendario", level: 1, xp: 0, trait: "inspirador",
     });
   }
+  const relics = (p.relics ?? []).filter((id) => relicById(id));
+  const items: Record<string, number> = {};
+  for (const item of ITEMS) {
+    const n = p.items?.[item.id] ?? 0;
+    if (n > 0) items[item.id] = Math.min(99, n);
+  }
+  const missions = (p.missions ?? []).filter((id) =>
+    MISSIONS.some((m) => m.id === id),
+  );
+  const ascension = Math.max(0, Math.min(3, p.ascension ?? 0));
   const map = p.map ?? { currentNode: "inicio", cleared: [], claimed: [] };
   const cleared = (map.cleared ?? []).filter((id) => NODES.some((n) => n.id === id));
   if (!cleared.includes("inicio")) cleared.push("inicio");
@@ -380,6 +410,10 @@ function sanitizeProgress(p: RpgProgress): RpgProgress {
     unlockedSkills,
     equippedSkills: p.equippedSkills.filter((id) => unlockedSkills.includes(id)),
     army,
+    relics,
+    items,
+    missions,
+    ascension,
     map: {
       currentNode: NODES.some((n) => n.id === map.currentNode) ? map.currentNode : "inicio",
       cleared,
@@ -404,7 +438,11 @@ export function RpgMode() {
   const [deploy, setDeploy] = useState<{
     nodeId: string;
     placed: Record<number, string>;
-    buff: Buff;
+    pact: Pact;
+  } | null>(null);
+  const [relicDraft, setRelicDraft] = useState<{
+    nodeId: string;
+    options: string[];
   } | null>(null);
   const [deployPick, setDeployPick] = useState<string | null>(null);
   const [starterPick, setStarterPick] = useState<string[]>([]);
@@ -417,7 +455,47 @@ export function RpgMode() {
   } | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [promoMoves, setPromoMoves] = useState<Move[] | null>(null);
-  const [targeting, setTargeting] = useState<{ skill: Skill; first: number | null } | null>(null);
+  const [targeting, setTargeting] = useState<{
+    skill: Skill;
+    first: number | null;
+    itemId?: string;
+    reserveCharId?: string;
+  } | null>(null);
+  const [reservePick, setReservePick] = useState(false);
+  const [fusion, setFusion] = useState<{ donorId: string | null }>({ donorId: null });
+  const [soundOn, setSoundOn] = useState(
+    () => localStorage.getItem("xadrez-rpg-som") !== "off",
+  );
+  const audioRef = useRef<AudioContext | null>(null);
+  const playTone = useCallback(
+    (freq: number, dur = 0.09, type: OscillatorType = "triangle", delay = 0) => {
+      if (localStorage.getItem("xadrez-rpg-som") === "off") return;
+      try {
+        if (!audioRef.current) {
+          const AC = window.AudioContext ??
+            (window as unknown as { webkitAudioContext?: typeof AudioContext })
+              .webkitAudioContext;
+          if (!AC) return;
+          audioRef.current = new AC();
+        }
+        const ctx = audioRef.current;
+        if (ctx.state === "suspended") void ctx.resume();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = ctx.currentTime + delay;
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.06, start);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + dur);
+      } catch {
+        // sem som, sem drama
+      }
+    },
+    [],
+  );
   const [inspect, setInspect] = useState<Character | null>(null);
   const [thinking, setThinking] = useState(false);
   const [message, setMessage] = useState("");
@@ -464,7 +542,20 @@ export function RpgMode() {
   useEffect(() => {
     if (initializedRef.current || !saved.data) return;
     initializedRef.current = true;
-    const clean = sanitizeProgress(saved.data.progress);
+    let clean = sanitizeProgress(saved.data.progress);
+    if (!clean.map.claimed.includes("gift:vela")) {
+      clean = {
+        ...clean,
+        items: { ...clean.items, vela: (clean.items["vela"] ?? 0) + 1 },
+        map: { ...clean.map, claimed: [...clean.map.claimed, "gift:vela"] },
+      };
+      saveRef.current(clean);
+      if (clean.army.length > 0) {
+        setMessage(
+          "A Rainha Sombria deixou uma Vela de Cera na sua mochila 🕯 Relíquias, itens e missões chegaram à mesa.",
+        );
+      }
+    }
     progressRef.current = clean;
     setProgress(clean);
     setPanelNodeId(clean.map.currentNode);
@@ -479,7 +570,12 @@ export function RpgMode() {
   const level = levelFromXp(progress.xp);
   const equippedSet = setById(progress.equippedSet);
   const bossesCleared = progress.completed.length;
-  const budget = fieldBudget(level, bossesCleared);
+  const budget =
+    fieldBudget(level, bossesCleared) +
+    (progress.relics.includes("coroa-partida") ? 1 : 0);
+  const ascensionActive = progress.completed.includes("cap6")
+    ? progress.ascension
+    : 0;
   const slots = fieldSlots(bossesCleared);
   const ownQueens = progress.army.filter((c) => c.type === QUEEN).length;
   const currentNode = nodeById(progress.map.currentNode);
@@ -495,6 +591,131 @@ export function RpgMode() {
         false),
     [progress.map.cleared],
   );
+
+  const hasRelic = useCallback(
+    (id: string) => progressRef.current.relics.includes(id),
+    [],
+  );
+  const shopPrice = useCallback(
+    (base: number) =>
+      progressRef.current.relics.includes("bolsa-mercador")
+        ? Math.round((base * 0.85) / 5) * 5
+        : base,
+    [],
+  );
+  const missionProgress = useCallback(
+    (m: Mission, p: RpgProgress): { done: boolean; label: string } => {
+      const lvl = levelFromXp(p.xp);
+      const queens = p.army.filter((c) => c.type === QUEEN).length;
+      const legendary = p.army.some((c) => c.type !== KING && c.rarity === "lendario");
+      switch (m.id) {
+        case "primeira-vitoria":
+          return { done: p.wins >= 1, label: `${Math.min(p.wins, 1)}/1 vitória` };
+        case "cacador":
+          return { done: p.wins >= 5, label: `${Math.min(p.wins, 5)}/5 vitórias` };
+        case "exercito-6":
+          return { done: p.army.length >= 6, label: `${Math.min(p.army.length, 6)}/6 personagens` };
+        case "exercito-10":
+          return { done: p.army.length >= 10, label: `${Math.min(p.army.length, 10)}/10 personagens` };
+        case "duas-coroas":
+          return { done: queens >= 2, label: `${Math.min(queens, 2)}/2 damas` };
+        case "boss-1":
+          return { done: p.completed.length >= 1, label: `${Math.min(p.completed.length, 1)}/1 boss` };
+        case "boss-3":
+          return { done: p.completed.length >= 3, label: `${Math.min(p.completed.length, 3)}/3 bosses` };
+        case "nivel-5":
+          return { done: lvl >= 5, label: `nível ${Math.min(lvl, 5)}/5` };
+        case "lendario":
+          return { done: legendary, label: legendary ? "lendário no exército" : "nenhum lendário ainda" };
+        case "reliquias-3":
+          return { done: p.relics.length >= 3, label: `${Math.min(p.relics.length, 3)}/3 relíquias` };
+        case "rainha":
+          return {
+            done: p.completed.includes("cap6"),
+            label: p.completed.includes("cap6") ? "a Rainha caiu 👑" : "ela espera no Castelo Negro",
+          };
+        default:
+          return { done: false, label: "" };
+      }
+    },
+    [],
+  );
+  const claimMission = (m: Mission) => {
+    const p = progressRef.current;
+    if (p.missions.includes(m.id) || !missionProgress(m, p).done) return;
+    const items = { ...p.items };
+    if (m.rewardItem) items[m.rewardItem] = (items[m.rewardItem] ?? 0) + 1;
+    updateProgress({
+      ...p,
+      coins: p.coins + (m.rewardCoins ?? 0),
+      xp: p.xp + (m.rewardXp ?? 0),
+      items,
+      missions: [...p.missions, m.id],
+    });
+    const parts = [
+      m.rewardCoins ? `+${m.rewardCoins} moedas` : "",
+      m.rewardXp ? `+${m.rewardXp} XP` : "",
+      m.rewardItem ? `+1 ${itemById(m.rewardItem)?.name ?? "item"}` : "",
+    ].filter(Boolean);
+    setMessage(`Missão cumprida: ${m.title} — ${parts.join(" · ")}. A Rainha aprova 😎`);
+  };
+  const openRelicDraft = (node: MapNode) => {
+    const p = progressRef.current;
+    const available = RELICS.filter((r) => !p.relics.includes(r.id));
+    if (available.length === 0) return;
+    const rng = seededRng(`relic-${node.id}-${p.battles}-${p.relics.length}`);
+    const shuffled = [...available].sort(() => rng() - 0.5);
+    setRelicDraft({ nodeId: node.id, options: shuffled.slice(0, 3).map((r) => r.id) });
+  };
+  const resolveRelicDraft = (relicId: string | null) => {
+    if (!relicDraft) return;
+    const p = progressRef.current;
+    const claimId = `relic:${relicDraft.nodeId}`;
+    updateProgress({
+      ...p,
+      coins: p.coins + (relicId ? 0 : 60),
+      relics: relicId && !p.relics.includes(relicId) ? [...p.relics, relicId] : p.relics,
+      map: {
+        ...p.map,
+        claimed: p.map.claimed.includes(claimId)
+          ? p.map.claimed
+          : [...p.map.claimed, claimId],
+      },
+    });
+    const relic = relicId ? relicById(relicId) : undefined;
+    setMessage(
+      relic
+        ? `Relíquia conquistada: ${relic.icon} ${relic.name} — ${relic.description}`
+        : "Você recusou as relíquias e ficou com 60 moedas de espólio.",
+    );
+    setRelicDraft(null);
+  };
+  const buyItem = (itemId: string) => {
+    const item = itemById(itemId);
+    if (!item) return;
+    const p = progressRef.current;
+    const price = shopPrice(item.price);
+    if (p.coins < price) {
+      setMessage(`Moedas insuficientes: ${item.name} custa ${price}, você tem ${p.coins}.`);
+      return;
+    }
+    updateProgress({
+      ...p,
+      coins: p.coins - price,
+      items: { ...p.items, [item.id]: (p.items[item.id] ?? 0) + 1 },
+    });
+    setMessage(`${item.icon} ${item.name} na mochila (${(p.items[item.id] ?? 0) + 1}). Usa na batalha, sem gastar o lance.`);
+  };
+  const consumeItem = useCallback((itemId: string) => {
+    const p = progressRef.current;
+    const count = p.items[itemId] ?? 0;
+    if (count <= 0) return false;
+    updateProgress({
+      ...p,
+      items: { ...p.items, [itemId]: count - 1 },
+    });
+    return true;
+  }, [updateProgress]);
 
   const scrollMapTo = useCallback((node: MapNode) => {
     const el = mapScrollRef.current;
@@ -678,7 +899,8 @@ export function RpgMode() {
 
   const onTreasure = (node: MapNode) => {
     const p = progressRef.current;
-    const coins = node.treasureCoins ?? 100;
+    const coins =
+      (node.treasureCoins ?? 100) + (p.relics.includes("chave-cripta") ? 60 : 0);
     claimNode(node, { coins: p.coins + coins }, `node:${node.id}`);
     setMessage(`Baú aberto: +${coins} moedas de ouro antigo!`);
   };
@@ -699,6 +921,26 @@ export function RpgMode() {
     );
   };
 
+  /** Forja da fogueira: risco calculado — 70% de glória, 30% de fumaça. */
+  const onRestForge = (node: MapNode, charId: string) => {
+    const p = progressRef.current;
+    const target = p.army.find((c) => c.id === charId);
+    if (!target) return;
+    const success = Math.random() < 0.7;
+    const gain = success ? 90 : 10;
+    const army = p.army.map((c) => {
+      if (c.id !== charId) return c;
+      const xp = c.xp + gain;
+      return { ...c, xp, level: charLevelFromXp(xp) };
+    });
+    claimNode(node, { army }, `node:${node.id}`);
+    setMessage(
+      success
+        ? `🔥 A forja aceita ${target.name}: +90 XP! O fogo reconhece quem merece.`
+        : `🌫 A forja cospe fumaça em ${target.name}: só +10 XP. O risco era real.`,
+    );
+  };
+
   // ---------- Loja ----------
 
   const buyCharacter = (itemId: string) => {
@@ -706,7 +948,7 @@ export function RpgMode() {
     const node = nodeById(p.map.currentNode);
     const item = node.shopStock?.find((i) => i.id === itemId);
     if (!item) return;
-    const price = priceOf(item.type, item.rarity, item.level);
+    const price = shopPrice(priceOf(item.type, item.rarity, item.level));
     if (item.type === QUEEN && ownQueens >= MAX_QUEENS) {
       setMessage("A Lei das Duas Coroas: você já tem duas damas. Ninguém coloca uma terceira em campo.");
       return;
@@ -745,6 +987,74 @@ export function RpgMode() {
     setMessage(`${character.name} foi dispensado por ${price} moedas. Que os deuses o guardem.`);
   };
 
+  /**
+   * Ritual de Fusão (os micologistas da cabana): sacrifica um companheiro
+   * pra outro herdar o PODER dele e metade da experiência. Irreversível —
+   * sacrifícios devem ser feitos.
+   */
+  const fuseCharacters = (donorId: string, recipientId: string) => {
+    const p = progressRef.current;
+    const donor = p.army.find((c) => c.id === donorId);
+    const recipient = p.army.find((c) => c.id === recipientId);
+    if (!donor || !recipient || donor.type === KING || recipient.type === KING) return;
+    if (p.army.length <= 4) {
+      setMessage("O ritual exige exército maior que rei + 3. Recruta alguém antes de sacrificar.");
+      return;
+    }
+    const inheritedXp = Math.floor(donor.xp / 2) + 30;
+    const army = p.army
+      .filter((c) => c.id !== donorId)
+      .map((c) => {
+        if (c.id !== recipientId) return c;
+        const xp = c.xp + inheritedXp;
+        return { ...c, trait: donor.trait, xp, level: charLevelFromXp(xp) };
+      });
+    updateProgress({ ...p, army });
+    setFusion({ donorId: null });
+    setMessage(
+      `🕯 Ritual concluído: ${donor.name} virou memória. ${recipient.name} herdou o poder ${traitById(donor.trait).icon} ${traitById(donor.trait).name} e +${inheritedXp} XP.`,
+    );
+    playTone(392, 0.2);
+    playTone(587, 0.3, "triangle", 0.15);
+  };
+
+  /** Serviços do Mercador Estranho: treino pago e relíquia misteriosa. */
+  const merchantService = (kind: "treino" | "reliquia") => {
+    const p = progressRef.current;
+    if (kind === "treino") {
+      const price = shopPrice(100);
+      if (p.coins < price) {
+        setMessage(`Moedas insuficientes: o treino custa ${price}, você tem ${p.coins}.`);
+        return;
+      }
+      const army = p.army.map((c) => {
+        const xp = c.xp + 20;
+        return { ...c, xp, level: charLevelFromXp(xp) };
+      });
+      updateProgress({ ...p, coins: p.coins - price, army });
+      setMessage("⚔ O mercador treina o exército inteiro: +20 XP pra cada personagem. Heh heh.");
+      return;
+    }
+    const available = RELICS.filter((r) => !p.relics.includes(r.id));
+    if (available.length === 0) {
+      setMessage("Você já tem todas as relíquias, estranho. Coleção completa.");
+      return;
+    }
+    const price = shopPrice(600);
+    if (p.coins < price) {
+      setMessage(`A relíquia misteriosa custa ${price} moedas — você tem ${p.coins}.`);
+      return;
+    }
+    const relic = available[Math.floor(Math.random() * available.length)];
+    if (!relic) return;
+    updateProgress({
+      ...p,
+      coins: p.coins - price,
+      relics: [...p.relics, relic.id],
+    });
+    setMessage(`✦ Relíquia misteriosa revelada: ${relic.icon} ${relic.name} — ${relic.description}`);
+  };
+
   // ---------- Formação do exército (deployment) ----------
 
   /**
@@ -753,7 +1063,9 @@ export function RpgMode() {
    * se quiser, ou começa a batalha direto, sem montar peça por peça.
    */
   const autoPlacedFor = useCallback((p: RpgProgress): Record<number, string> => {
-    const maxBudget = fieldBudget(levelFromXp(p.xp), p.completed.length);
+    const maxBudget =
+      fieldBudget(levelFromXp(p.xp), p.completed.length) +
+      (p.relics.includes("coroa-partida") ? 1 : 0);
     const maxSlots = fieldSlots(p.completed.length);
     const king = p.army.find((c) => c.type === KING);
     if (!king) return {};
@@ -820,7 +1132,7 @@ export function RpgMode() {
     setDeploy({
       nodeId: node.id,
       placed: autoPlacedFor(p),
-      buff: "mana",
+      pact: "nenhum",
     });
     setDeployPick(null);
     setMessage("");
@@ -944,10 +1256,56 @@ export function RpgMode() {
       setMessage("Formação inválida: um dos reis já começaria em xeque. Reposiciona seus personagens.");
       return;
     }
+    // Pacto de Sangue / Vela Negra alta: o outro lado ganha um peão eco.
+    const asc = p.completed.includes("cap6") ? p.ascension : 0;
+    const extraPawn =
+      deploy.pact === "sangue" ||
+      (asc >= 2 && (node.kind === "boss" || node.kind === "elite"));
+    if (extraPawn) {
+      const pos0: Position = { board: [...board], turn: 1, castling: 0, ep: -1, halfmove: 0 };
+      for (let sq = 8; sq < 24; sq++) {
+        if (board[sq] !== 0) continue;
+        board[sq] = -PAWN;
+        pos0.board[sq] = -PAWN;
+        if (!inCheck(pos0, 1) && !inCheck(pos0, -1)) {
+          ids[sq] = newId("eco-inimigo");
+          break;
+        }
+        board[sq] = 0;
+        pos0.board[sq] = 0;
+      }
+    }
+    // Terreno: casas especiais sorteadas por batalha (ouro/mana/sangue).
+    const terrain: Record<number, string> = {};
+    {
+      const rng = seededRng(`terrain-${node.id}-${p.battles}`);
+      const kinds = ["ouro", "ouro", "mana", "mana", "sangue"];
+      let guard = 0;
+      while (Object.keys(terrain).length < kinds.length && guard++ < 200) {
+        const sq = 16 + Math.floor(rng() * 32); // fileiras centrais
+        if (board[sq] !== 0 || terrain[sq]) continue;
+        terrain[sq] = kinds[Object.keys(terrain).length] ?? "mana";
+      }
+    }
     const set = setById(p.equippedSet);
     const lvl = levelFromXp(p.xp);
     const maxMana = 6 + set.manaMaxBonus + Math.floor((lvl - 1) / 2);
     const inspiradores = Math.min(2, chars.filter((c) => c.trait === "inspirador").length);
+    const traitCounts = new Map<string, number>();
+    for (const c of chars) traitCounts.set(c.trait, (traitCounts.get(c.trait) ?? 0) + 1);
+    const synergyPairs = [...traitCounts.values()].filter((n) => n >= 2).length;
+    const synergyMana = Math.min(2, synergyPairs);
+    const totemMana = p.relics.includes("totem-alcateia")
+      ? Math.min(2, chars.filter((c) => c.type === KNIGHT).length)
+      : 0;
+    const startMana =
+      3 +
+      set.startManaBonus +
+      inspiradores +
+      synergyMana +
+      totemMana +
+      (p.relics.includes("vela-eterna") ? 1 : 0) +
+      (deploy.pact === "sangue" ? 3 : deploy.pact === "ganancia" ? -1 : 0);
     const b: Battle = {
       nodeId: node.id,
       board,
@@ -958,7 +1316,7 @@ export function RpgMode() {
       ep: -1,
       halfmove: 0,
       sanList: [],
-      mana: Math.min(maxMana, 3 + set.startManaBonus + inspiradores + (deploy.buff === "mana" ? 2 : 0)),
+      mana: Math.max(0, Math.min(maxMana, startMana)),
       maxMana,
       cooldowns: {},
       extraArmed: false,
@@ -967,13 +1325,24 @@ export function RpgMode() {
       log: [
         `⚔ ${node.title} — ${node.enemyName ?? "O inimigo"} entrou em campo com ${enemies.length} personagens.`,
         `Seu exército: ${chars.length} personagens, custo ${deployCost}/${budget}, ${deployQueens} dama(s).`,
-        deploy.buff === "mana" ? "Estratégia agressiva: +2 de mana inicial." : "Estratégia cautelosa: +30 moedas se vencer.",
+        deploy.pact === "sangue"
+          ? "🩸 Pacto de Sangue: +3 de mana, mas um peão eco reforça o inimigo."
+          : deploy.pact === "ganancia"
+            ? "🪙 Pacto da Ganância: +70 moedas se vencer, -1 de mana inicial."
+            : deploy.pact === "gloria"
+              ? "👑 Pacto da Glória: +50% de XP, e o inimigo quase não erra."
+              : "Sem pacto: batalha limpa.",
+        ...(synergyMana > 0
+          ? [`✦ Sinergia de poderes (${synergyPairs} par(es)): +${synergyMana} de mana inicial.`]
+          : []),
+        "Casas especiais no centro: 🪙 ouro (+12 moedas) · ✦ mana (+1) · 🩸 sangue (capturar nela +1 mana).",
+        ...(asc > 0 ? [`🕯 Vela Negra ${asc}: inimigo mais afiado, recompensas +${asc * 25}%.`] : []),
       ],
       status: "playing",
       endReason: null,
       rewarded: false,
       reward: null,
-      coinBonus: deploy.buff === "coins" ? 30 : 0,
+      coinBonus: deploy.pact === "ganancia" ? 70 : 0,
       lootCoins: 0,
       bossMoves: 0,
       playerMoves: 0,
@@ -981,6 +1350,11 @@ export function RpgMode() {
       capturesById: {},
       fallenIds: [],
       promoted: {},
+      pact: deploy.pact,
+      reserveUsed: false,
+      terrain,
+      captureStreak: 0,
+      bossEnraged: false,
     };
     updateProgress({ ...p, battles: p.battles + 1 });
     setBattle(b);
@@ -1006,16 +1380,25 @@ export function RpgMode() {
       const firstClear = status === "won" && !p.map.cleared.includes(node.id);
       let xp = 10;
       let coins = b.lootCoins;
+      const asc = p.completed.includes("cap6") ? p.ascension : 0;
+      const xpMult =
+        (1 + set.xpBonusPct / 100) *
+        (p.relics.includes("olho-corvo") ? 1.25 : 1) *
+        (b.pact === "gloria" ? 1.5 : 1) *
+        (1 + asc * 0.25);
       if (status === "won") {
         const factor = firstClear ? 1 : 0.4;
-        xp = Math.round((node.rewardXp ?? 60) * factor * (1 + set.xpBonusPct / 100));
+        xp = Math.round((node.rewardXp ?? 60) * factor * xpMult);
         const sortudos = b.deployedIds.filter(
           (id) => p.army.find((c) => c.id === id)?.trait === "sortudo",
         ).length;
-        coins += Math.round((node.rewardCoins ?? 60) * factor) + b.coinBonus + sortudos * 15;
+        coins +=
+          Math.round((node.rewardCoins ?? 60) * factor * (1 + asc * 0.25)) +
+          b.coinBonus +
+          sortudos * 15;
       } else if (status === "draw") {
-        xp = Math.round((node.rewardXp ?? 60) * 0.25);
-        coins += Math.round((node.rewardCoins ?? 60) * 0.25);
+        xp = Math.round((node.rewardXp ?? 60) * 0.25 * xpMult);
+        coins += Math.round((node.rewardCoins ?? 60) * 0.25 * (1 + asc * 0.25));
       }
       const levelBefore = levelFromXp(p.xp);
       const nextXp = p.xp + xp;
@@ -1066,6 +1449,14 @@ export function RpgMode() {
         },
       };
       updateProgress(next);
+      if (status === "won") {
+        playTone(523, 0.12);
+        playTone(659, 0.12, "triangle", 0.1);
+        playTone(784, 0.2, "triangle", 0.2);
+      } else if (status === "lost") {
+        playTone(220, 0.25, "sawtooth");
+        playTone(165, 0.35, "sawtooth", 0.15);
+      }
       return {
         ...b,
         status,
@@ -1084,7 +1475,7 @@ export function RpgMode() {
         },
       };
     },
-    [updateProgress],
+    [updateProgress, playTone],
   );
 
   const checkEnd = useCallback(
@@ -1165,11 +1556,46 @@ export function RpgMode() {
       let manaGain = 1 + (move.captured !== 0 ? 1 : 0);
       let loot = b.lootCoins;
       const capturesById = { ...b.capturesById };
+      const terrain = { ...b.terrain };
+      const terrainKind = terrain[move.to];
+      let streak = move.captured !== 0 ? b.captureStreak + 1 : 0;
+      const extraLogs: string[] = [];
       if (move.captured !== 0 && moverId) {
         capturesById[moverId] = (capturesById[moverId] ?? 0) + 1;
         if (mover?.trait === "furia") manaGain += 1;
         if (mover?.trait === "saqueador") loot += 6;
+        if (hasRelic("dente-ouro")) loot += 4;
+        // Aura do rei: quem luta colado no Zack captura com fúria real.
+        const kSq = kingSquare(b.board, 1);
+        const adjacentToKing =
+          kSq >= 0 &&
+          Math.abs((move.from >> 3) - (kSq >> 3)) <= 1 &&
+          Math.abs((move.from & 7) - (kSq & 7)) <= 1;
+        if (adjacentToKing) {
+          manaGain += 1;
+          extraLogs.push("👑 Aura do rei: captura ao lado do Zack gera +1 de mana.");
+        }
+        if (streak >= 2) {
+          manaGain += 1;
+          extraLogs.push(`🔥 Combo de capturas ×${streak}: +1 de mana${streak >= 3 ? " e +20 moedas" : ""}!`);
+          if (streak >= 3) loot += 20;
+        }
+        if (terrainKind === "sangue") {
+          manaGain += 1;
+          delete terrain[move.to];
+          extraLogs.push("🩸 Casa de sangue: a captura alimenta a mana (+1).");
+        }
       }
+      if (terrainKind === "ouro") {
+        loot += 12;
+        delete terrain[move.to];
+        extraLogs.push("🪙 Casa de ouro: +12 moedas saqueadas do terreno.");
+      } else if (terrainKind === "mana") {
+        manaGain += 1;
+        delete terrain[move.to];
+        extraLogs.push("✦ Casa de mana: o terreno sussurra poder (+1).");
+      }
+      if (move.captured === 0) streak = 0;
       const promoted = { ...b.promoted };
       if (move.promo && moverId && !moverId.startsWith("eco-")) {
         promoted[moverId] = move.promo;
@@ -1183,6 +1609,8 @@ export function RpgMode() {
         lootCoins: loot,
         capturesById,
         promoted,
+        terrain,
+        captureStreak: streak,
         hint: null,
         lastMove: { from: move.from, to: move.to },
         cooldowns: Object.fromEntries(
@@ -1194,6 +1622,23 @@ export function RpgMode() {
         next,
         `${mover?.name ?? "Você"}: ${san}${capturedChar ? ` 💥 derrubou ${capturedChar.name}` : ""}`,
       );
+      for (const line of extraLogs) next = pushLog(next, line);
+      // Fúria do boss: metade do exército dele caiu, ele para de brincar.
+      {
+        const node = nodeById(b.nodeId);
+        const aliveEnemy = next.board.filter((piece) => piece < 0).length;
+        if (
+          !next.bossEnraged &&
+          (node.kind === "boss" || node.kind === "elite") &&
+          aliveEnemy <= Math.ceil(b.enemies.length / 2)
+        ) {
+          next = pushLog(
+            { ...next, bossEnraged: true },
+            `😈 ${node.enemyName ?? "O boss"} entrou em FÚRIA: quase não erra mais e revive mais rápido!`,
+          );
+        }
+      }
+      playTone(move.captured !== 0 ? 880 : 440, move.captured !== 0 ? 0.14 : 0.07);
       setSelected(null);
       setPromoMoves(null);
       setInspect(null);
@@ -1215,7 +1660,7 @@ export function RpgMode() {
       }
       setBattle(next);
     },
-    [checkEnd, charOf],
+    [checkEnd, charOf, hasRelic, playTone],
   );
 
   // ---------- Lance do inimigo ----------
@@ -1239,10 +1684,22 @@ export function RpgMode() {
       );
       if (legal.length === 0) return;
       let move: Move | undefined;
-      if (Math.random() < (node.blunderChance ?? 0.2)) {
+      const asc = progressRef.current.completed.includes("cap6")
+        ? progressRef.current.ascension
+        : 0;
+      const blunder =
+        (node.blunderChance ?? 0.2) *
+        (snapshot.pact === "gloria" ? 0.5 : 1) *
+        (snapshot.bossEnraged ? 0.35 : 1) *
+        (1 - asc * 0.2);
+      if (Math.random() < blunder) {
         move = legal[Math.floor(Math.random() * legal.length)];
       } else {
-        const engine = findBestMove(clonePosition(pos), ["rpg"], node.thinkMs ?? 300);
+        const engine = findBestMove(
+          clonePosition(pos),
+          ["rpg"],
+          (node.thinkMs ?? 300) + asc * 120 + (snapshot.bossEnraged ? 150 : 0),
+        );
         if (engine) {
           move =
             legal.find(
@@ -1270,6 +1727,10 @@ export function RpgMode() {
         capturedId && snapshot.deployedIds.includes(capturedId)
           ? [...snapshot.fallenIds, capturedId]
           : snapshot.fallenIds;
+      const terrain = { ...snapshot.terrain };
+      if (terrain[move.to] === "ouro" || terrain[move.to] === "mana") {
+        delete terrain[move.to];
+      }
       let next: Battle = {
         ...withPos(snapshot, pos),
         ids,
@@ -1277,10 +1738,27 @@ export function RpgMode() {
         bossMoves: snapshot.bossMoves + 1,
         lastMove: { from: move.from, to: move.to },
         fallenIds,
+        terrain,
+        captureStreak: move.captured !== 0 ? 0 : snapshot.captureStreak,
       };
+      if (
+        capturedId &&
+        snapshot.deployedIds.includes(capturedId) &&
+        hasRelic("coracao-ossos")
+      ) {
+        next = {
+          ...next,
+          mana: Math.min(next.maxMana, next.mana + 1),
+        };
+      }
+      playTone(move.captured !== 0 ? 196 : 330, move.captured !== 0 ? 0.16 : 0.06, move.captured !== 0 ? "sawtooth" : "triangle");
       next = pushLog(
         next,
-        `${mover?.name ?? node.enemyName ?? "Inimigo"}: ${san}${capturedChar ? ` 💥 derrubou ${capturedChar.name}` : ""}`,
+        `${mover?.name ?? node.enemyName ?? "Inimigo"}: ${san}${capturedChar ? ` 💥 derrubou ${capturedChar.name}` : ""}${
+          capturedId && snapshot.deployedIds.includes(capturedId) && hasRelic("coracao-ossos")
+            ? " · 💀 Coração de Ossos: +1 de mana"
+            : ""
+        }`,
       );
       next = checkEnd(next);
 
@@ -1300,10 +1778,16 @@ export function RpgMode() {
       }
 
       // Poder de boss: revive um peão eco de tempos em tempos.
+      const reviveEvery = Math.max(
+        3,
+        (node.bossReviveEvery ?? 0) -
+          (next.bossEnraged ? 1 : 0) -
+          (asc >= 3 ? 1 : 0),
+      );
       if (
         next.status === "playing" &&
         (node.bossReviveEvery ?? 0) > 0 &&
-        next.bossMoves % (node.bossReviveEvery ?? 1) === 0
+        next.bossMoves % reviveEvery === 0
       ) {
         const blackPawns = next.board.filter((piece) => piece === -PAWN).length;
         const empty: number[] = [];
@@ -1332,12 +1816,116 @@ export function RpgMode() {
       thinkingRef.current = false;
       setThinking(false);
     };
-  }, [battle, view, checkEnd, charOf, filterQueenPromo]);
+  }, [battle, view, checkEnd, charOf, filterQueenPromo, hasRelic, playTone]);
 
   // ---------- Skills ----------
 
   const skillCost = (skill: Skill) =>
-    Math.max(1, skill.manaCost - equippedSet.skillDiscount);
+    Math.max(
+      1,
+      skill.manaCost -
+        equippedSet.skillDiscount -
+        (progress.relics.includes("espelho-vidro") ? 1 : 0),
+    );
+
+  /** Itens consumíveis: efeito imediato ou mira no tabuleiro, sem gastar lance. */
+  const useItem = (itemId: string) => {
+    const b = battleRef.current;
+    const item = itemById(itemId);
+    if (!b || !item || b.status !== "playing" || b.turn !== 1 || thinking) return;
+    if ((progressRef.current.items[itemId] ?? 0) <= 0) {
+      setMessage(`Sem ${item.name} na mochila. O Mercador Estranho vende, estranho.`);
+      return;
+    }
+    if (itemId === "vela") {
+      if (!consumeItem(itemId)) return;
+      setBattle(
+        pushLog(
+          { ...b, mana: Math.min(b.maxMana, b.mana + 3) },
+          "🕯 Vela de Cera acesa: +3 de mana.",
+        ),
+      );
+      playTone(659, 0.12);
+      return;
+    }
+    if (itemId === "fumaca") {
+      if (b.freezeArmed) {
+        setMessage("A fumaça já está no ar pro próximo lance 🌫");
+        return;
+      }
+      if (!consumeItem(itemId)) return;
+      setBattle(pushLog({ ...b, freezeArmed: true }, "🌫 Fumaça da Cabana: o inimigo vai perder a vez."));
+      setMessage("Fumaça armada: depois do seu lance, o inimigo perde a vez.");
+      return;
+    }
+    if (itemId === "eco-frasco") {
+      if (ownPawnCount >= 8) {
+        setMessage("O campo já tem 8 peões seus — nenhum eco cabe.");
+        return;
+      }
+      setTargeting({
+        skill: {
+          id: "reviver", name: item.name, icon: item.icon,
+          description: item.description, manaCost: 0, cooldown: 0,
+          target: "empty-own-half", unlockText: "",
+        },
+        first: null,
+        itemId,
+      });
+      setSelected(null);
+      setMessage("🧪 Eco Engarrafado: toca numa casa vazia da sua metade.");
+      return;
+    }
+    if (itemId === "raio") {
+      setTargeting({
+        skill: {
+          id: "tempestade", name: item.name, icon: item.icon,
+          description: item.description, manaCost: 0, cooldown: 0,
+          target: "enemy-minor", unlockText: "",
+        },
+        first: null,
+        itemId,
+      });
+      setSelected(null);
+      setMessage("🔥 Raio Carmesim: toca num peão, cavalo ou bispo inimigo.");
+    }
+  };
+
+  /** Reserva: um companheiro do acampamento entra no meio da batalha (4 mana, 1x). */
+  const startReserve = (charId: string) => {
+    const b = battleRef.current;
+    const c = progressRef.current.army.find((a) => a.id === charId);
+    if (!b || !c || b.status !== "playing" || b.turn !== 1 || thinking) return;
+    if (b.reserveUsed) {
+      setMessage("A reserva já entrou nesta batalha.");
+      return;
+    }
+    if (b.mana < 4) {
+      setMessage(`Chamar a reserva custa 4 de mana — você tem ${b.mana}.`);
+      return;
+    }
+    if (c.type === QUEEN && queensOnBoard(b, 1) >= MAX_QUEENS) {
+      setMessage("Lei das Duas Coroas: já há 2 damas suas em campo.");
+      return;
+    }
+    const aliveOwn = b.board.filter((piece) => piece > 0).length;
+    if (aliveOwn >= slots) {
+      setMessage(`Campo cheio: ${aliveOwn}/${slots} personagens. Alguém precisa cair primeiro.`);
+      return;
+    }
+    setReservePick(false);
+    setTargeting({
+      skill: {
+        id: "reserva", name: `Reserva: ${c.name}`, icon: "⚔",
+        description: "", manaCost: 4, cooldown: 0,
+        target: "empty-own-half", unlockText: "",
+      },
+      first: null,
+      reserveCharId: charId,
+    });
+    setSelected(null);
+    setMessage(`⚔ ${c.name} a caminho: toca numa casa vazia da sua metade pra ele entrar.`);
+  };
 
   const ownPawnCount = battle?.board.filter((piece) => piece === PAWN).length ?? 8;
 
@@ -1409,12 +1997,20 @@ export function RpgMode() {
   const applyTargetedSkill = (skill: Skill, first: number, second?: number) => {
     const b = battleRef.current;
     if (!b) return;
-    const cost = skillCost(skill);
+    const itemId = targeting?.itemId;
+    const reserveCharId = targeting?.reserveCharId;
+    const cost = itemId ? 0 : reserveCharId ? 4 : skillCost(skill);
     const board = [...b.board];
     const ids = [...b.ids];
     const promoted = { ...b.promoted };
     let logLine = "";
-    if (skill.id === "reviver") {
+    if (skill.id === "reserva" && reserveCharId) {
+      const c = progressRef.current.army.find((a) => a.id === reserveCharId);
+      if (!c) return;
+      board[first] = c.type;
+      ids[first] = c.id;
+      logLine = `⚔ Reserva em campo: ${c.name} entrou em ${squareName(first)}!`;
+    } else if (skill.id === "reviver") {
       board[first] = PAWN;
       ids[first] = newId("eco");
       logLine = `✦ Eco do Peão reviveu em ${squareName(first)}!`;
@@ -1439,6 +2035,7 @@ export function RpgMode() {
     } else {
       return;
     }
+    if (itemId && !consumeItem(itemId)) return;
     let next: Battle = {
       ...b,
       board,
@@ -1446,7 +2043,14 @@ export function RpgMode() {
       promoted,
       ep: -1,
       mana: b.mana - cost,
-      cooldowns: { ...b.cooldowns, [skill.id]: skill.cooldown },
+      cooldowns: itemId || reserveCharId
+        ? b.cooldowns
+        : { ...b.cooldowns, [skill.id]: skill.cooldown },
+      reserveUsed: reserveCharId ? true : b.reserveUsed,
+      deployedIds:
+        reserveCharId && !b.deployedIds.includes(reserveCharId)
+          ? [...b.deployedIds, reserveCharId]
+          : b.deployedIds,
     };
     next = pushLog(next, logLine);
     setTargeting(null);
@@ -1463,7 +2067,7 @@ export function RpgMode() {
       const { skill, first } = targeting;
       if (skill.target === "empty-own-half") {
         if (piece === 0 && sq >= 32) applyTargetedSkill(skill, sq);
-        else setMessage("Eco do Peão: escolha uma casa vazia da sua metade do tabuleiro.");
+        else setMessage(`${skill.name}: escolha uma casa vazia da sua metade do tabuleiro.`);
         return;
       }
       if (skill.target === "own-pawn") {
@@ -1474,7 +2078,7 @@ export function RpgMode() {
       if (skill.target === "enemy-minor") {
         if (piece < 0 && [PAWN, KNIGHT, BISHOP].includes(Math.abs(piece))) {
           applyTargetedSkill(skill, sq);
-        } else setMessage("Tempestade Carmesim só atinge peão, cavalo ou bispo inimigo.");
+        } else setMessage(`${skill.name} só atinge peão, cavalo ou bispo inimigo.`);
         return;
       }
       if (skill.target === "two-own") {
@@ -1727,8 +2331,8 @@ export function RpgMode() {
     return (
       <section
         ref={panelRef}
-        className="scroll-mt-3 rounded-2xl border p-4"
-        style={{ background: PANEL, borderColor: LINE }}
+        className="scroll-mt-3 border-t pt-3"
+        style={{ borderColor: LINE }}
         aria-label={node.title}
       >
         <div className="flex items-start justify-between gap-3">
@@ -1767,6 +2371,7 @@ export function RpgMode() {
             )}
           </div>
         )}
+
         {enemies.length > 0 && (
           <div className="mt-3">
             <p className="text-sm font-semibold" style={{ color: BONE }}>
@@ -1777,19 +2382,10 @@ export function RpgMode() {
               {enemies.map((c) => (
                 <span
                   key={c.id}
-                  className="flex items-center gap-1.5 rounded-full border py-0.5 pr-2.5 pl-0.5 text-xs"
-                  style={{ borderColor: LINE, background: PANEL2, color: BONE }}
+                  className="rounded-full border px-2 py-0.5 text-xs"
+                  style={{ borderColor: LINE, color: BONE }}
                   title={`${c.name} — ${CLASS_NAME[c.type]} Nv. ${c.level} · Poder: ${traitById(c.trait).name}`}
                 >
-                  <img
-                    src={portraitOf(c, true)}
-                    alt=""
-                    className="h-6 w-6 rounded-full object-cover"
-                    style={{
-                      objectPosition: PORTRAIT_FOCUS[c.type] ?? "50% 15%",
-                      filter: "sepia(0.45) hue-rotate(-18deg) brightness(0.9)",
-                    }}
-                  />
                   {GLYPH[c.type]} {c.name} · Nv. {c.level} · {traitById(c.trait).icon}
                 </span>
               ))}
@@ -1983,6 +2579,24 @@ export function RpgMode() {
                       Grupo inteiro
                     </button>
                   </div>
+                  <p className="mt-2.5 mb-1.5 text-sm" style={{ color: DIM }}>
+                    Ou a <strong style={{ color: "#fda4af" }}>forja da fogueira</strong>:
+                    70% de +90 XP, 30% de só +10. O fogo decide.
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {progress.army.map((c) => (
+                      <button
+                        key={`forge-${c.id}`}
+                        type="button"
+                        onClick={() => onRestForge(node, c.id)}
+                        aria-label={`Forjar ${c.name} na fogueira, risco calculado`}
+                        className="rounded-full border px-2.5 py-1 text-xs font-semibold"
+                        style={{ borderColor: BLOOD, color: "#fda4af" }}
+                      >
+                        🔥 {c.name}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ))}
             {node.kind === "inicio" && (
@@ -2123,44 +2737,55 @@ export function RpgMode() {
     const nextBossNode = nextChapter
       ? NODES.find((n) => n.chapterId === nextChapter.id)
       : undefined;
-    const openRoads = currentNode.neighbors
-      .map((id) => nodeById(id))
-      .filter((n) => nodeUnlocked(n));
     const clearedCount = NODES.filter((n) =>
       progress.map.cleared.includes(n.id),
     ).length;
     return (
-      <div className="flex flex-col gap-3 pb-16">
-        <section
-          className="relative overflow-hidden rounded-2xl border p-3"
-          style={{ background: PANEL, borderColor: GOLD }}
-          aria-label="Objetivo da viagem"
-        >
-          <div className="candle-flicker absolute inset-0" aria-hidden="true" />
-          <div className="relative flex items-start gap-3">
-            <img
-              src={mikuQueenImg}
-              alt="Miku, a Rainha Sombria, observando do outro lado da mesa"
-              className="h-16 w-12 shrink-0 rounded-md object-cover object-top"
-              style={{ border: `2px solid ${GOLD}`, transform: "rotate(-2deg)" }}
-            />
-            <div className="min-w-0">
-              <p className="font-fantasy font-bold" style={{ color: BONE }}>
-                {nextChapter && nextBossNode
-                  ? `🎯 Objetivo: derrubar ${nextChapter.bossName} em ${nextBossNode.title} (capítulo ${nextChapter.number}/6)`
-                  : "👑 Reino conquistado: a Rainha Sombria caiu. O tabuleiro sombrio é seu, Zack."}
-              </p>
-              <p className="mt-0.5 text-sm" style={{ color: DIM }}>
-                Você está em <strong style={{ color: BONE }}>{currentNode.title}</strong>{" "}
-                · {clearedCount}/{NODES.length} lugares concluídos ·{" "}
-                {openRoads.length} estrada(s) aberta(s) daqui
-                {openRoads.length > 1
-                  ? " — mais de um caminho, a escolha é do rei."
-                  : "."}
-              </p>
-            </div>
+      <div className="flex flex-col gap-2 pb-16">
+        <div className="flex items-baseline justify-between gap-3 px-0.5">
+          <p className="min-w-0 truncate text-sm" style={{ color: DIM }}>
+            <span className="font-fantasy font-bold" style={{ color: BONE }}>
+              {nextChapter && nextBossNode
+                ? `🎯 ${nextChapter.bossName} · ${nextBossNode.title}`
+                : "👑 Reino conquistado, Zack"}
+            </span>{" "}
+            · cap. {Math.min(6, progress.completed.length + 1)}/6
+            {progress.relics.length > 0
+              ? ` · ${progress.relics.map((id) => relicById(id)?.icon ?? "").join(" ")}`
+              : ""}
+          </p>
+          <p className="shrink-0 text-xs font-bold" style={{ color: DIM }}>
+            {clearedCount}/{NODES.length} lugares
+          </p>
+        </div>
+        {progress.completed.includes("cap6") && (
+          <div className="flex items-center gap-1.5 px-0.5 text-xs" role="group" aria-label="Vela Negra, dificuldade extra">
+            <span style={{ color: DIM }}>🕯 Vela Negra:</span>
+            {[0, 1, 2, 3].map((n) => (
+              <button
+                key={n}
+                type="button"
+                aria-pressed={progress.ascension === n}
+                onClick={() =>
+                  updateProgress({ ...progressRef.current, ascension: n })
+                }
+                className="rounded-full border px-2 py-0.5 font-bold"
+                style={{
+                  borderColor: progress.ascension === n ? BLOOD : LINE,
+                  background: progress.ascension === n ? "#2a0a12" : "transparent",
+                  color: progress.ascension === n ? "#fda4af" : DIM,
+                }}
+              >
+                {n}
+              </button>
+            ))}
+            <span style={{ color: DIM }}>
+              {progress.ascension > 0
+                ? `inimigo afiado · recompensas +${progress.ascension * 25}%`
+                : "ascensão pós-Miku"}
+            </span>
           </div>
-        </section>
+        )}
         <CampaignMap
           scrollRef={mapScrollRef}
           current={currentNode}
@@ -2383,6 +3008,165 @@ export function RpgMode() {
             ))}
         </div>
       </section>
+      <section aria-label="Missões da Rainha Sombria">
+        <h3 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
+          Missões da Rainha Sombria{" "}
+          <span className="text-sm" style={{ color: DIM }}>
+            ({progress.missions.length}/{MISSIONS.length} resgatadas)
+          </span>
+        </h3>
+        <div className="mt-2 flex flex-col">
+          {MISSIONS.map((m) => {
+            const prog = missionProgress(m, progress);
+            const claimed = progress.missions.includes(m.id);
+            const rewardText = [
+              m.rewardCoins ? `${m.rewardCoins} 🪙` : "",
+              m.rewardXp ? `${m.rewardXp} XP` : "",
+              m.rewardItem ? `${itemById(m.rewardItem)?.icon ?? ""} ${itemById(m.rewardItem)?.name ?? ""}` : "",
+            ].filter(Boolean).join(" · ");
+            return (
+              <div
+                key={m.id}
+                className="flex items-center gap-2.5 border-b py-2 last:border-b-0"
+                style={{ borderColor: LINE, opacity: claimed ? 0.5 : 1 }}
+              >
+                <span aria-hidden="true" className="w-5 shrink-0 text-center">
+                  {claimed ? "✓" : prog.done ? "✦" : "·"}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm leading-tight" style={{ color: BONE }}>
+                    <strong className="font-fantasy tracking-wide uppercase">{m.title}</strong>{" "}
+                    <span style={{ color: DIM }}>— {m.description}</span>
+                  </p>
+                  <p className="text-xs" style={{ color: DIM }}>
+                    {prog.label} · recompensa: {rewardText}
+                  </p>
+                </div>
+                {claimed ? (
+                  <span className="shrink-0 text-xs font-bold" style={{ color: DIM }}>Resgatada</span>
+                ) : prog.done ? (
+                  <button
+                    type="button"
+                    onClick={() => claimMission(m)}
+                    className="font-fantasy shrink-0 rounded-lg px-3 py-1.5 text-sm font-bold"
+                    style={{ background: GOLD, color: "#1a1206" }}
+                  >
+                    Resgatar
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+      <section aria-label="Relíquias e mochila">
+        <h3 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
+          Relíquias{" "}
+          <span className="text-sm" style={{ color: DIM }}>
+            ({progress.relics.length}/{RELICS.length} — vença elites e bosses pra draftar)
+          </span>
+        </h3>
+        {progress.relics.length === 0 ? (
+          <p className="mt-1 text-sm" style={{ color: DIM }}>
+            Nenhuma ainda. A primeira elite ou boss vencido oferece escolher 1 de 3.
+          </p>
+        ) : (
+          <div className="mt-1.5 flex flex-col gap-1">
+            {progress.relics.map((id) => {
+              const relic = relicById(id);
+              if (!relic) return null;
+              return (
+                <p key={id} className="text-sm" style={{ color: BONE }}>
+                  {relic.icon}{" "}
+                  <strong className="font-fantasy tracking-wide uppercase">{relic.name}</strong>{" "}
+                  <span style={{ color: DIM }}>— {relic.description}</span>
+                </p>
+              );
+            })}
+          </div>
+        )}
+        <h3 className="font-fantasy mt-3 text-lg font-bold" style={{ color: BONE }}>
+          Mochila
+        </h3>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {ITEMS.map((item) => {
+            const count = progress.items[item.id] ?? 0;
+            return (
+              <span
+                key={item.id}
+                className="rounded-full border px-2.5 py-1 text-xs font-semibold"
+                style={{
+                  borderColor: count > 0 ? GOLD : LINE,
+                  color: count > 0 ? BONE : DIM,
+                  opacity: count > 0 ? 1 : 0.55,
+                }}
+                title={item.description}
+              >
+                {item.icon} {item.name} ×{count}
+              </span>
+            );
+          })}
+        </div>
+        <p className="mt-1 text-xs" style={{ color: DIM }}>
+          Itens usam na batalha sem gastar o lance. O Mercador Estranho vende mais.
+        </p>
+      </section>
+      <section aria-label="Ritual de Fusão">
+        <h3 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
+          🕯 Ritual de Fusão
+        </h3>
+        <p className="mt-0.5 text-sm" style={{ color: DIM }}>
+          Sacrifica um companheiro: outro herda o <strong style={{ color: GOLD }}>poder</strong> dele
+          e metade da experiência. Irreversível — sacrifícios devem ser feitos.
+        </p>
+        {fusion.donorId === null ? (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {progress.army
+              .filter((c) => c.type !== KING)
+              .map((c) => (
+                <button
+                  key={`donor-${c.id}`}
+                  type="button"
+                  onClick={() => setFusion({ donorId: c.id })}
+                  className="rounded-full border px-2.5 py-1 text-xs font-semibold"
+                  style={{ borderColor: LINE, color: BONE }}
+                >
+                  {GLYPH[c.type]} {c.name} · {traitById(c.trait).icon} {traitById(c.trait).name}
+                </button>
+              ))}
+          </div>
+        ) : (
+          <div className="mt-2">
+            <p className="text-sm" style={{ color: "#fda4af" }}>
+              {progress.army.find((c) => c.id === fusion.donorId)?.name} será sacrificado.
+              Quem herda o poder {traitById(progress.army.find((c) => c.id === fusion.donorId)?.trait ?? "furia").icon}?
+            </p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {progress.army
+                .filter((c) => c.type !== KING && c.id !== fusion.donorId)
+                .map((c) => (
+                  <button
+                    key={`heir-${c.id}`}
+                    type="button"
+                    onClick={() => fusion.donorId && fuseCharacters(fusion.donorId, c.id)}
+                    className="rounded-full border px-2.5 py-1 text-xs font-bold"
+                    style={{ borderColor: BLOOD, color: "#fda4af" }}
+                  >
+                    🕯 {c.name} herda
+                  </button>
+                ))}
+              <button
+                type="button"
+                onClick={() => setFusion({ donorId: null })}
+                className="rounded-full border px-2.5 py-1 text-xs font-semibold"
+                style={{ borderColor: LINE, color: DIM }}
+              >
+                Desistir do ritual
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
       <section aria-label="Poderes da equipe">
         <h3 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
           Poderes da equipe
@@ -2414,8 +3198,13 @@ export function RpgMode() {
       {renderSetsAndSkills()}
       <section className="border-t pt-3" style={{ borderColor: LINE }} aria-label="Campanha">
         <p className="text-sm" style={{ color: DIM }}>
-          Batalhas: {progress.battles} · Vitórias: {progress.wins} · Bosses vencidos:{" "}
-          {progress.completed.length}/6
+          Batalhas: {progress.battles} · Vitórias: {progress.wins}
+          {progress.battles > 0
+            ? ` (${Math.round((progress.wins / progress.battles) * 100)}%)`
+            : ""}{" "}
+          · Bosses: {progress.completed.length}/6 · Relíquias: {progress.relics.length} ·
+          Missões: {progress.missions.length}/{MISSIONS.length}
+          {ascensionActive > 0 ? ` · 🕯 Vela Negra ${ascensionActive}` : ""}
         </p>
         {confirmReset ? (
           <div className="mt-2 flex flex-wrap gap-2">
@@ -2513,7 +3302,7 @@ export function RpgMode() {
           ) : (
             <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {stock.map((item) => {
-                const price = priceOf(item.type, item.rarity, item.level);
+                const price = shopPrice(priceOf(item.type, item.rarity, item.level));
                 const asChar: Character = {
                   id: item.id, type: item.type, name: item.name, title: item.title,
                   rarity: item.rarity, level: item.level, xp: charXpForLevel(item.level),
@@ -2544,6 +3333,91 @@ export function RpgMode() {
                 );
               })}
             </div>
+          )}
+        </section>
+
+        <section aria-label="Itens e serviços do mercador">
+          <h3 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
+            "Coisas raras à venda, estranho…"
+          </h3>
+          <div className="mt-2 flex flex-col">
+            {ITEMS.map((item) => {
+              const price = shopPrice(item.price);
+              const count = progress.items[item.id] ?? 0;
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-2.5 border-b py-2 last:border-b-0"
+                  style={{ borderColor: LINE }}
+                >
+                  <span aria-hidden="true" className="text-xl">{item.icon}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm leading-tight" style={{ color: BONE }}>
+                      <strong className="font-fantasy tracking-wide uppercase">{item.name}</strong>
+                      {count > 0 ? <span style={{ color: GOLD }}> ×{count} na mochila</span> : null}
+                    </p>
+                    <p className="text-xs" style={{ color: DIM }}>{item.description}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => buyItem(item.id)}
+                    disabled={progress.coins < price}
+                    className="shrink-0 rounded-lg px-3 py-1.5 text-sm font-bold disabled:opacity-40"
+                    style={{ background: GOLD, color: "#1a1206" }}
+                  >
+                    {price} 🪙
+                  </button>
+                </div>
+              );
+            })}
+            <div className="flex items-center gap-2.5 border-b py-2" style={{ borderColor: LINE }}>
+              <span aria-hidden="true" className="text-xl">⚔</span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm leading-tight" style={{ color: BONE }}>
+                  <strong className="font-fantasy tracking-wide uppercase">Treino do mercador</strong>
+                </p>
+                <p className="text-xs" style={{ color: DIM }}>+20 XP pra cada personagem do exército.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => merchantService("treino")}
+                disabled={progress.coins < shopPrice(100)}
+                className="shrink-0 rounded-lg border px-3 py-1.5 text-sm font-bold disabled:opacity-40"
+                style={{ borderColor: GOLD, color: GOLD }}
+              >
+                {shopPrice(100)} 🪙
+              </button>
+            </div>
+            <div className="flex items-center gap-2.5 py-2">
+              <span aria-hidden="true" className="text-xl">✦</span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm leading-tight" style={{ color: BONE }}>
+                  <strong className="font-fantasy tracking-wide uppercase">Relíquia misteriosa</strong>
+                </p>
+                <p className="text-xs" style={{ color: DIM }}>
+                  {progress.relics.length >= RELICS.length
+                    ? "Coleção completa, estranho."
+                    : "Uma relíquia que você ainda não tem. Qual? Surpresa. Heh heh."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => merchantService("reliquia")}
+                disabled={
+                  progress.coins < shopPrice(600) ||
+                  progress.relics.length >= RELICS.length
+                }
+                className="shrink-0 rounded-lg border px-3 py-1.5 text-sm font-bold disabled:opacity-40"
+                style={{ borderColor: GOLD, color: GOLD }}
+              >
+                {shopPrice(600)} 🪙
+              </button>
+            </div>
+          </div>
+          {progress.relics.includes("bolsa-mercador") && (
+            <p className="text-xs" style={{ color: GOLD }}>
+              👛 Bolsa do Mercador: 15% de desconto aplicado em tudo.
+            </p>
           )}
         </section>
 
@@ -2725,6 +3599,7 @@ export function RpgMode() {
                     title={trait.description}
                   >
                     {trait.icon} {trait.name} ×{n}
+                    {n >= 2 ? " ✦sinergia" : ""}
                   </span>
                 );
               })}
@@ -2878,32 +3753,42 @@ export function RpgMode() {
             >
               Limpar
             </button>
-            <div className="flex overflow-hidden rounded-xl border" style={{ borderColor: LINE }} role="group" aria-label="Estratégia inicial">
-              <button
-                type="button"
-                aria-pressed={deploy.buff === "mana"}
-                onClick={() => setDeploy({ ...deploy, buff: "mana" })}
-                className="px-3 py-2.5 text-sm font-semibold"
-                style={{
-                  background: deploy.buff === "mana" ? BLOOD : PANEL2,
-                  color: deploy.buff === "mana" ? "#fff" : DIM,
-                }}
-              >
-                Agressiva +2 mana
-              </button>
-              <button
-                type="button"
-                aria-pressed={deploy.buff === "coins"}
-                onClick={() => setDeploy({ ...deploy, buff: "coins" })}
-                className="px-3 py-2.5 text-sm font-semibold"
-                style={{
-                  background: deploy.buff === "coins" ? GOLD : PANEL2,
-                  color: deploy.buff === "coins" ? "#1a1206" : DIM,
-                }}
-              >
-                Cautelosa +30 🪙
-              </button>
+          </div>
+          <div className="mt-3" role="group" aria-label="Pacto da mesa">
+            <p className="font-fantasy text-sm font-bold tracking-wide uppercase" style={{ color: GOLD }}>
+              Pacto da mesa
+            </p>
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+              {PACTS.map((pact) => {
+                const active = deploy.pact === pact.id;
+                return (
+                  <button
+                    key={pact.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setDeploy({ ...deploy, pact: pact.id })}
+                    className="rounded-lg border px-2.5 py-2 text-left"
+                    style={{
+                      borderColor: active ? GOLD : LINE,
+                      background: active ? "#33240f" : "transparent",
+                      color: BONE,
+                    }}
+                  >
+                    <span className="font-fantasy block text-[13px] font-bold tracking-wide uppercase">
+                      {pact.icon} {pact.name}
+                    </span>
+                    <span className="block text-[11px] leading-tight" style={{ color: DIM }}>
+                      {pact.description}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
+            <p className="mt-1.5 text-xs" style={{ color: DIM }}>
+              Dicas da mesa: pares do mesmo poder geram sinergia (+mana) · capturar
+              colado no rei ativa a aura (+mana) · reserva entra no meio da batalha
+              por 4 de mana.
+            </p>
           </div>
           <button
             type="button"
@@ -2995,6 +3880,38 @@ export function RpgMode() {
     const speech =
       taunts[Math.floor(b.sanList.length / 2) % Math.max(1, taunts.length)] ??
       "";
+
+    // Intenção do inimigo: o que ele ameaça fazer no próximo lance dele.
+    const intentText = (() => {
+      if (b.status !== "playing" || b.turn !== 1) return null;
+      const pos = posOf(b);
+      pos.turn = -1;
+      pos.ep = -1;
+      const value: Record<number, number> = { 1: 1, 2: 3, 3: 3, 4: 5, 5: 9, 6: 99 };
+      let bestCapture: { name: string; value: number } | null = null;
+      let givesCheck = false;
+      for (const m of legalMoves(pos)) {
+        if (Math.abs(m.captured) === KING) continue;
+        if (m.captured !== 0) {
+          const victimId = m.ep ? b.ids[m.to + 8] ?? null : b.ids[m.to] ?? null;
+          const victim = charOf(b, victimId);
+          const v = value[Math.abs(m.captured)] ?? 0;
+          if (victim && (!bestCapture || v > bestCapture.value)) {
+            bestCapture = { name: victim.name, value: v };
+          }
+        }
+        if (!givesCheck) {
+          const clone = clonePosition(pos);
+          makeMove(clone, m);
+          if (inCheck(clone, 1)) givesCheck = true;
+        }
+      }
+      if (bestCapture && bestCapture.value >= 3)
+        return `👁 Intenção: caçar ${bestCapture.name}`;
+      if (givesCheck) return "👁 Intenção: xeque no seu rei";
+      if (bestCapture) return `👁 Intenção: capturar ${bestCapture.name}`;
+      return "👁 Intenção: avançar e apertar o cerco";
+    })();
 
     const statusText =
       b.status === "won"
@@ -3089,7 +4006,7 @@ export function RpgMode() {
                   key={sq}
                   type="button"
                   role="gridcell"
-                  aria-label={`${squareName(sq)}${character ? `, ${character.name}, ${CLASS_NAME[Math.abs(piece)]} ${piece > 0 ? "seu" : "inimigo"}` : ""}${dest ? ", lance possível" : ""}`}
+                  aria-label={`${squareName(sq)}${character ? `, ${character.name}, ${CLASS_NAME[Math.abs(piece)]} ${piece > 0 ? "seu" : "inimigo"}` : ""}${dest ? ", lance possível" : ""}${b.terrain[sq] ? `, casa especial de ${b.terrain[sq]}` : ""}`}
                   onClick={() => onBattleSquare(sq)}
                   className="relative flex items-center justify-center"
                   data-destination={dest ? "" : undefined}
@@ -3118,6 +4035,21 @@ export function RpgMode() {
                   )}
                   {dest && dest.captured !== 0 && (
                     <span aria-hidden="true" className="absolute inset-[2%] rounded-full border-4" style={{ borderColor: "rgba(200,30,58,0.85)" }} />
+                  )}
+                  {b.terrain[sq] && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0.5 right-1 text-[11px] drop-shadow"
+                      title={
+                        b.terrain[sq] === "ouro"
+                          ? "Casa de ouro: +12 moedas ao pousar"
+                          : b.terrain[sq] === "mana"
+                            ? "Casa de mana: +1 de mana ao pousar"
+                            : "Casa de sangue: capturar aqui +1 de mana"
+                      }
+                    >
+                      {b.terrain[sq] === "ouro" ? "🪙" : b.terrain[sq] === "mana" ? "✦" : "🩸"}
+                    </span>
                   )}
                   {character && piece !== 0 && tokenView(
                     { ...character, type: Math.abs(piece) },
@@ -3185,8 +4117,13 @@ export function RpgMode() {
             >
               {node.enemyName ?? "Comandante inimigo"}
             </p>
-            <p role="status" className="line-clamp-3 text-[15px] leading-snug" style={{ color: BONE }}>
+            <p role="status" className="line-clamp-2 text-[15px] leading-snug" style={{ color: BONE }}>
               {speech}
+            </p>
+            <p className="truncate text-xs font-semibold" style={{ color: GOLD }}>
+              {b.bossEnraged ? "😈 FÚRIA DO BOSS · " : ""}
+              {b.captureStreak >= 2 ? `🔥 combo ×${b.captureStreak} · ` : ""}
+              {intentText ?? (b.pact !== "nenhum" ? PACTS.find((x) => x.id === b.pact)?.name : "")}
             </p>
           </div>
           {!targeting && (
@@ -3384,6 +4321,70 @@ export function RpgMode() {
                     </p>
                   )}
                 </div>
+                <div
+                  className="mt-2 flex h-9 shrink-0 items-center gap-1.5 overflow-x-auto"
+                  role="group"
+                  aria-label="Itens da mochila e reserva"
+                >
+                  {ITEMS.map((item) => {
+                    const count = progress.items[item.id] ?? 0;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={
+                          count <= 0 ||
+                          b.status !== "playing" ||
+                          b.turn !== 1 ||
+                          thinking
+                        }
+                        onClick={() => useItem(item.id)}
+                        aria-label={`Usar ${item.name}, ${count} na mochila. ${item.description}`}
+                        title={`${item.name}: ${item.description}`}
+                        className="shrink-0 rounded-full border px-2.5 py-1 text-xs font-bold whitespace-nowrap disabled:opacity-35"
+                        style={{
+                          borderColor: targeting?.itemId === item.id ? GLOW : LINE,
+                          color: BONE,
+                          background: PANEL2,
+                        }}
+                      >
+                        {item.icon} {count}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    disabled={
+                      b.reserveUsed ||
+                      b.status !== "playing" ||
+                      b.turn !== 1 ||
+                      thinking ||
+                      b.mana < 4 ||
+                      progress.army.every((c) => b.deployedIds.includes(c.id))
+                    }
+                    onClick={() => setReservePick(true)}
+                    aria-label={
+                      b.reserveUsed
+                        ? "Reserva já entrou nesta batalha"
+                        : "Chamar a reserva: um companheiro entra em campo por 4 de mana"
+                    }
+                    className="shrink-0 rounded-full border px-2.5 py-1 text-xs font-bold whitespace-nowrap disabled:opacity-35"
+                    style={{ borderColor: GOLD, color: GOLD, background: PANEL2 }}
+                  >
+                    ⚔ Reserva {b.reserveUsed ? "usada" : "· 4 mana"}
+                  </button>
+                  {progress.relics.length > 0 && (
+                    <span
+                      className="shrink-0 text-xs whitespace-nowrap"
+                      style={{ color: DIM }}
+                      title={progress.relics
+                        .map((id) => relicById(id)?.name ?? "")
+                        .join(" · ")}
+                    >
+                      {progress.relics.map((id) => relicById(id)?.icon ?? "").join(" ")}
+                    </span>
+                  )}
+                </div>
               </div>
             )}
             {battleTab === "cronica" && (
@@ -3416,6 +4417,55 @@ export function RpgMode() {
             )}
           </div>
         </section>
+
+        {/* Escolher quem entra da reserva */}
+        {reservePick && b.status === "playing" && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center p-4" style={{ background: "rgba(4,3,2,0.82)" }}>
+            <section
+              className="max-h-full w-full max-w-md overflow-y-auto rounded-3xl border-2 p-4"
+              style={{ background: PANEL, borderColor: GOLD }}
+              aria-label="Chamar a reserva"
+            >
+              <p className="font-fantasy text-lg font-black" style={{ color: BONE }}>
+                ⚔ Quem entra da reserva? <span className="text-sm" style={{ color: GOLD }}>4 de mana</span>
+              </p>
+              <div className="mt-3 flex flex-col gap-2">
+                {progress.army
+                  .filter((c) => !b.deployedIds.includes(c.id))
+                  .map((c) => (
+                    <div key={c.id}>
+                      {characterCard(c, {
+                        compact: true,
+                        action: (
+                          <button
+                            type="button"
+                            onClick={() => startReserve(c.id)}
+                            className="font-fantasy w-full rounded-sm px-3 py-1.5 text-sm font-bold text-white"
+                            style={{ background: `linear-gradient(135deg, #14532d, ${BLOOD})` }}
+                          >
+                            {c.name}, entra em campo!
+                          </button>
+                        ),
+                      })}
+                    </div>
+                  ))}
+                {progress.army.every((c) => b.deployedIds.includes(c.id)) && (
+                  <p className="text-sm" style={{ color: DIM }}>
+                    Ninguém no acampamento — todo mundo já entrou.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setReservePick(false)}
+                className="mt-3 w-full rounded-xl border px-4 py-2.5 font-semibold"
+                style={{ borderColor: LINE, color: BONE }}
+              >
+                Agora não
+              </button>
+            </section>
+          </div>
+        )}
 
         {/* Confirmar fuga por cima (não empurra nada) */}
         {confirmFlee && b.status === "playing" && (
@@ -3475,6 +4525,19 @@ export function RpgMode() {
                 </p>
               )}
               <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {reward.firstClear &&
+                  (node.kind === "boss" || node.kind === "elite") &&
+                  !progress.map.claimed.includes(`relic:${node.id}`) &&
+                  progress.relics.length < RELICS.length && (
+                    <button
+                      type="button"
+                      onClick={() => openRelicDraft(node)}
+                      className="font-fantasy rounded-xl px-4 py-2.5 font-black"
+                      style={{ background: GOLD, color: "#1a1206" }}
+                    >
+                      ✦ Escolher uma relíquia (1 de 3)
+                    </button>
+                  )}
                 {reward.recruit &&
                   !progress.map.claimed.includes(`recruit:${node.id}`) && (
                     <button
@@ -3776,7 +4839,7 @@ export function RpgMode() {
   const atShop = currentNode.kind === "loja";
   const tabs: Array<{ id: View; label: string }> = [
     { id: "map", label: "🗺 Mapa" },
-    { id: "army", label: `⚔ Exército (${progress.army.length})` },
+    { id: "army", label: "⚔ Exército" },
     { id: "shop", label: atShop ? "🪙 Loja" : "🪙 Loja · longe" },
   ];
 
@@ -3827,6 +4890,61 @@ export function RpgMode() {
         </div>
   ) : null;
 
+  const relicDraftModal = relicDraft ? (
+    <div className="fixed inset-0 z-40 flex items-end justify-center p-3 sm:items-center" style={{ background: "rgba(4,3,2,0.86)" }}>
+      <div
+        className="max-h-[88svh] w-full max-w-lg overflow-y-auto rounded-3xl border-2 p-4"
+        style={{ background: PANEL, borderColor: GOLD }}
+        role="dialog"
+        aria-label="Escolher uma relíquia"
+      >
+        <h3 className="font-fantasy text-xl font-black" style={{ color: BONE }}>
+          ✦ A mesa oferece três relíquias
+        </h3>
+        <p className="mt-1 text-sm" style={{ color: DIM }}>
+          Escolha uma — ela fica pra sempre e muda como você joga. A Miku observa
+          qual você pega 😈
+        </p>
+        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {relicDraft.options.map((id) => {
+            const relic = relicById(id);
+            if (!relic) return null;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => resolveRelicDraft(id)}
+                className="parchment flex flex-col items-center gap-1 rounded-md border-2 p-3 text-center"
+                style={
+                  {
+                    "--parch-1": "#f0c75e",
+                    "--parch-2": "#d99a2b",
+                    borderColor: "#3a2612",
+                    color: INK_TEXT,
+                  } as CSSProperties
+                }
+              >
+                <span aria-hidden="true" className="text-3xl">{relic.icon}</span>
+                <span className="font-fantasy font-black tracking-wide uppercase">
+                  {relic.name}
+                </span>
+                <span className="text-xs leading-snug">{relic.description}</span>
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          onClick={() => resolveRelicDraft(null)}
+          className="mt-3 w-full rounded-xl border px-4 py-2.5 font-semibold"
+          style={{ borderColor: LINE, color: BONE }}
+        >
+          Recusar todas (+60 🪙)
+        </button>
+      </div>
+    </div>
+  ) : null;
+
   // Batalha: tela fixa, sem rolagem — o tabuleiro nunca sai do lugar.
   if (progress.army.length > 0 && view === "battle" && battle) {
     return (
@@ -3858,6 +4976,7 @@ export function RpgMode() {
             </div>
           )}
           {recruitModal}
+          {relicDraftModal}
         </div>
       </OneScreen.Fill>
     );
@@ -3871,19 +4990,31 @@ export function RpgMode() {
       >
         <div className="atmosphere pointer-events-none fixed inset-0 z-[60]" aria-hidden="true" />
         <header className="mx-auto max-w-3xl">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-            <h2 className="font-fantasy text-base leading-tight font-black sm:text-lg">
-              Chess of Baldurs
-              <span className="ml-2 hidden text-xs font-semibold sm:inline" style={{ color: DIM }}>
-                Crônicas do Tabuleiro Sombrio
-              </span>
-            </h2>
-            <p className="text-[13px] font-bold whitespace-nowrap sm:text-sm">
+          <div className="flex items-center justify-between gap-3">
+            <p className="min-w-0 truncate text-[13px] font-bold whitespace-nowrap sm:text-sm">
               Nv. {level} · {progress.coins} 🪙 · ♛ {ownQueens}/{MAX_QUEENS}
               <span className="font-semibold" style={{ color: DIM }}>
                 {" "}· campo {slots} · custo {budget}
+                {progress.relics.length > 0
+                  ? ` · ${progress.relics.map((id) => relicById(id)?.icon ?? "").join(" ")}`
+                  : ""}
               </span>
             </p>
+            <button
+              type="button"
+              aria-pressed={soundOn}
+              aria-label={soundOn ? "Desligar o som do jogo" : "Ligar o som do jogo"}
+              onClick={() => {
+                const next = !soundOn;
+                setSoundOn(next);
+                localStorage.setItem("xadrez-rpg-som", next ? "on" : "off");
+                if (next) playTone(659, 0.1);
+              }}
+              className="shrink-0 rounded-full px-2 py-1 text-sm"
+              style={{ color: DIM }}
+            >
+              {soundOn ? "🔊" : "🔇"}
+            </button>
           </div>
           <div className="mt-1.5 h-1.5 overflow-hidden rounded-full" style={{ background: LINE }} aria-label={`XP: ${xpInLevel} de ${xpToNext} pro nível ${level + 1}`}>
             <div
@@ -3904,10 +5035,9 @@ export function RpgMode() {
                     setMessage("");
                     setSellConfirmId(null);
                   }}
-                  className="font-fantasy flex-1 rounded-xl border px-2 py-2 text-sm font-bold"
+                  className="font-fantasy flex-1 px-2 py-2 text-sm font-bold tracking-wide uppercase"
                   style={{
-                    borderColor: view === tab.id ? GOLD : LINE,
-                    background: view === tab.id ? "#33240f" : PANEL,
+                    borderBottom: `2px solid ${view === tab.id ? GOLD : LINE}`,
                     color: view === tab.id ? GOLD : DIM,
                   }}
                 >
@@ -3959,6 +5089,7 @@ export function RpgMode() {
         </header>
 
         {recruitModal}
+        {relicDraftModal}
       </div>
     </OneScreen.Fill>
   );

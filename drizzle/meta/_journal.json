@@ -29,6 +29,13 @@
       "when": 1797300366068,
       "tag": "0004_rpg_army_and_map",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797305655941,
+      "tag": "0005_rpg_meta_relics_items_missions",
+      "breakpoints": true
     }
   ]
 }

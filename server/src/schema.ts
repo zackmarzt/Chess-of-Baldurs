@@ -41,6 +41,8 @@ export const rpgProgress = sqliteTable("rpg_progress", {
   wins: integer("wins").notNull().default(0),
   armyJson: text("army_json").notNull().default("[]"),
   mapJson: text("map_json").notNull().default("{}"),
+  // Relíquias, itens consumíveis, missões resgatadas e ascensão (Vela Negra).
+  metaJson: text("meta_json").notNull().default("{}"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),

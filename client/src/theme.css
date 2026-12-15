@@ -59,6 +59,11 @@
 .board-wrap {
   width: min(100%, 620px, 64svh);
 }
+.board-size {
+  width: 100%;
+  aspect-ratio: 1;
+  container-type: inline-size;
+}
 @media (min-width: 1024px) {
   .board-wrap {
     width: min(100%, 660px, 82svh);
@@ -99,6 +104,17 @@
 .battle-board-zone {
   container-type: size;
 }
+/* A largura mora no wrapper (container das unidades cqw da perspectiva);
+   o tabuleiro em si preenche o wrapper. */
+.battle-board-wrap {
+  width: min(100cqw, 100cqh, 620px);
+}
+.battle-board {
+  width: 100%;
+  aspect-ratio: 1;
+  container-type: inline-size;
+}
+
 /* Nó alcançável no mapa pulsa em verde-fósforo pra chamar o clique. */
 @keyframes node-pulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(87, 230, 163, 0.55); }

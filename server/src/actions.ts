@@ -46,6 +46,10 @@ const rpgSchema = z.object({
   wins: z.number().int().min(0).max(100_000),
   army: z.array(characterSchema).max(60),
   map: mapSchema,
+  relics: z.array(z.string().max(40)).max(24),
+  items: z.record(z.string().max(40), z.number().int().min(0).max(99)),
+  missions: z.array(z.string().max(40)).max(40),
+  ascension: z.number().int().min(0).max(3),
 });
 
 const RPG_DEFAULT = {
@@ -60,7 +64,30 @@ const RPG_DEFAULT = {
   wins: 0,
   army: [] as z.infer<typeof characterSchema>[],
   map: { currentNode: "inicio", cleared: [] as string[], claimed: [] as string[] },
+  relics: [] as string[],
+  items: { vela: 1 } as Record<string, number>,
+  missions: [] as string[],
+  ascension: 0,
 };
+
+const metaSchema = z.object({
+  relics: z.array(z.string().max(40)).max(24).default([]),
+  items: z
+    .record(z.string().max(40), z.number().int().min(0).max(99))
+    .default({}),
+  missions: z.array(z.string().max(40)).max(40).default([]),
+  ascension: z.number().int().min(0).max(3).default(0),
+});
+
+function parseMeta(json: string): z.infer<typeof metaSchema> {
+  try {
+    const result = metaSchema.safeParse(JSON.parse(json));
+    if (result.success) return result.data;
+  } catch {
+    // cai no meta vazio: sem relíquias/itens/missões ainda
+  }
+  return { relics: [], items: {}, missions: [], ascension: 0 };
+}
 
 function parseArmy(json: string): z.infer<typeof characterSchema>[] {
   try {
@@ -128,6 +155,7 @@ export const Actions = {
           wins: row.wins,
           army: parseArmy(row.armyJson),
           map: parseMap(row.mapJson),
+          ...parseMeta(row.metaJson),
         },
       };
     },
@@ -154,6 +182,12 @@ export const Actions = {
         wins: p.wins,
         armyJson: JSON.stringify(p.army),
         mapJson: JSON.stringify(p.map),
+        metaJson: JSON.stringify({
+          relics: p.relics,
+          items: p.items,
+          missions: p.missions,
+          ascension: p.ascension,
+        }),
         updatedAt: new Date(),
       };
       await db
