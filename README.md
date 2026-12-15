@@ -76,3 +76,7 @@ Um RPG dark de xadrez, à luz de velas:
 ## Rodar localmente (protótipo Muse)
 
 Este projeto nasceu como um Space TypeScript do Muse e depende do runtime dele (`@hatch/space-sdk`, banco gerenciado pelo app). Não é um projeto `bun run dev` comum fora desse ambiente.
+
+## Licença
+
+**Chess of Baldurs © 2026 Zack Marzinkowski — todos os direitos reservados.** Você pode baixar este repositório, instalar o jogo no seu próprio Muse e jogar para uso pessoal e não comercial, e pode compartilhar o link daqui. Redistribuir, republicar, vender, usar comercialmente ou apresentar o jogo como obra própria exige autorização prévia por escrito do autor. Detalhes no arquivo [`LICENSE`](LICENSE).
