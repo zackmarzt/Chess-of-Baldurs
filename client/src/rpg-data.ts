@@ -47,6 +47,11 @@ export interface RpgProgress {
   missions: string[];
   /** Vela Negra: dificuldade extra pós-Miku (0-3). */
   ascension: number;
+  /** O nome do jogador, escrito por ele — variável, nunca constante. */
+  playerName: string;
+  /** Retrato do jogador pintado a partir da foto dele (blob no servidor). */
+  portraitKey: string | null;
+  portraitUrl: string | null;
   /** A memória que o reino guarda do jogador (ver saga.ts). */
   saga: Saga;
 }
@@ -67,6 +72,9 @@ export const DEFAULT_PROGRESS: RpgProgress = {
   items: { vela: 1 },
   missions: [],
   ascension: 0,
+  playerName: "Zack",
+  portraitKey: null,
+  portraitUrl: null,
   saga: DEFAULT_SAGA,
 };
 

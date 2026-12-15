@@ -6,6 +6,21 @@
 // a estrada cobra seu preço. Nada aqui é enfeite: cada número vem de algo
 // que o jogador fez de verdade — e volta pra ele em forma de fala.
 
+/**
+ * O nome do jogador é variável, escrita por ele na crônica — nunca uma
+ * constante gravada nas falas. As falas do reino foram escritas chamando-o
+ * de "Zack"; na hora de falar, o reino usa o nome que ele escolheu.
+ */
+export function cleanPlayerName(raw: string | undefined | null): string {
+  const name = (raw ?? "").trim().replace(/\s+/g, " ").slice(0, 24).trim();
+  return name || "Zack";
+}
+
+export function named(text: string, playerName: string): string {
+  const name = cleanPlayerName(playerName);
+  return name === "Zack" ? text : text.replace(/\bZack\b/g, name);
+}
+
 export interface Saga {
   /** Quantas vezes o jogador sentou à mesa (sessões). */
   visits: number;

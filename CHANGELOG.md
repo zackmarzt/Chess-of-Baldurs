@@ -1,5 +1,13 @@
 # Changelog — Chess of Baldurs
 
+## 3.2.0 — 2026-12-15 — O Rei Tem Rosto
+
+O rei agora tem nome e rosto: os do jogador.
+
+- **Nome do jogador como variável**: o nome não é mais constante gravada nas falas. O jogador escreve o próprio nome na tela inicial ("Como a crônica deve te chamar?"), ele fica salvo no progresso e pode ser trocado a qualquer momento em Crônica → "Trocar o nome na crônica". O nome escolhido vale em todo o reino: carta do rei, ficha da Crônica, narradora, diálogos dos capítulos e das cidades, falas da Miku nas batalhas e "Sua vez, \<nome\>". Quem já joga continua com o nome atual até trocar — progresso intacto.
+- **Retrato do jogador a partir de foto**: painel "Teu retrato na crônica" (na aba Crônica e na tela inicial de quem está começando) recebe o upload de uma foto do jogador, mostra prévia para confirmar e o Muse a transforma em pintura a óleo sombria seguindo rigorosamente o guideline do rei — coroa dourada com rubis, armadura negra e dourada com flor-de-lis, manto roxo, espada na diagonal, pose de três quartos, fundo escuro com volutas carmesim, proibição explícita de cara de documento. A pintura vira a imagem de perfil da Crônica e a carta do rei no exército/ficha, com opções de refazer com outra foto, baixar o retrato e remover. **A foto original não fica guardada — só a pintura.**
+- Progresso e mecânica preservados.
+
 ## 3.1.0 — 2026-12-15 — A Crônica do Jogador
 
 O jogo agora reconhece quem senta à mesa — a pitadinha de Baldur's Gate que faltava — e as artes foram refeitas em pintura.

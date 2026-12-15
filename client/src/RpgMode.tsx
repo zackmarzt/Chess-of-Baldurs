@@ -9,6 +9,10 @@ import {
 } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { OneScreen } from "@hatch/space-sdk/client";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
+
+const FIELDS = actionFields<typeof Actions>();
 import { ChessTable } from "./ChessTable";
 import { api } from "./api";
 import mikuQueenImg from "./assets/miku-rainha-sombria.webp";
@@ -26,8 +30,10 @@ import {
   applyApproval,
   approvalLabel,
   checkModifier,
+  cleanPlayerName,
   epithetFor,
   favoriteClass,
+  named,
   narratorGreeting,
   realmSays,
   recordDeeds,
@@ -37,6 +43,7 @@ import {
   type SagaView,
 } from "./saga";
 import { CampaignMap } from "./CampaignMap";
+import { PortraitPanel } from "./PortraitPanel";
 import mercadorImg from "./assets/mercador.webp";
 import retratoPeao from "./assets/retrato-peao.webp";
 import retratoCavalo from "./assets/retrato-cavalo.webp";
@@ -401,12 +408,13 @@ function sanitizeProgress(p: RpgProgress): RpgProgress {
   for (const id of ["impulso", "oraculo"]) {
     if (!unlockedSkills.includes(id)) unlockedSkills.push(id);
   }
-  const army = (p.army ?? []).filter(
-    (c) => c && c.type >= 1 && c.type <= 6 && typeof c.name === "string",
-  );
+  const playerName = cleanPlayerName(p.playerName);
+  const army = (p.army ?? [])
+    .filter((c) => c && c.type >= 1 && c.type <= 6 && typeof c.name === "string")
+    .map((c) => (c.type === KING ? { ...c, name: playerName } : c));
   if (army.length > 0 && !army.some((c) => c.type === KING)) {
     army.unshift({
-      id: "rei-zack", type: KING, name: "Zack", title: "o Rei Andarilho",
+      id: "rei-zack", type: KING, name: playerName, title: "o Rei Andarilho",
       rarity: "lendario", level: 1, xp: 0, trait: "inspirador",
     });
   }
@@ -435,6 +443,7 @@ function sanitizeProgress(p: RpgProgress): RpgProgress {
     items,
     missions,
     ascension,
+    playerName,
     saga: sanitizeSaga(p.saga),
     map: {
       currentNode: NODES.some((n) => n.id === map.currentNode) ? map.currentNode : "inicio",
@@ -446,6 +455,7 @@ function sanitizeProgress(p: RpgProgress): RpgProgress {
 
 export function RpgMode() {
   const [progress, setProgress] = useState<RpgProgress>(DEFAULT_PROGRESS);
+  const playerName = progress.playerName;
   const [loaded, setLoaded] = useState(false);
   const [view, setView] = useState<View>("map");
   const [battle, setBattle] = useState<Battle | null>(() => loadSavedBattle());
@@ -468,6 +478,10 @@ export function RpgMode() {
   } | null>(null);
   const [deployPick, setDeployPick] = useState<string | null>(null);
   const [starterPick, setStarterPick] = useState<string[]>([]);
+  // O nome do jogador é variável: rascunho na tela inicial e na Crônica.
+  const [starterName, setStarterName] = useState<string | null>(null);
+  const [cronicaName, setCronicaName] = useState<string | null>(null);
+  const [nameError, setNameError] = useState("");
   const [recruit, setRecruit] = useState<{
     candidates: Character[];
     claimId: string | null;
@@ -887,8 +901,9 @@ export function RpgMode() {
 
   const confirmStarters = () => {
     const p = progressRef.current;
+    const playerName = cleanPlayerName(starterName ?? p.playerName);
     const king: Character = {
-      id: "rei-zack", type: KING, name: "Zack", title: "o Rei Andarilho",
+      id: "rei-zack", type: KING, name: playerName, title: "o Rei Andarilho",
       rarity: "lendario", level: 1, xp: 0, trait: "inspirador",
     };
     const companions: Character[] = starterPick
@@ -913,11 +928,39 @@ export function RpgMode() {
     }
     updateProgress({
       ...p,
+      playerName,
       army: [king, ...companions],
       map: { ...p.map, currentNode: current, cleared: [...cleared] },
     });
     setPanelNodeId(current);
-    setMessage("Exército formado: rei e três companheiros. A viagem começa, Zack ⚔");
+    setMessage(`Exército formado: rei e três companheiros. A viagem começa, ${playerName} ⚔`);
+  };
+
+  // Renomear o rei: a crônica reescreve o nome e o reino inteiro aprende.
+  const renamePlayer = () => {
+    const draft = (cronicaName ?? "").trim();
+    if (!draft) {
+      setNameError("A crônica precisa de um nome — escreve o teu.");
+      return;
+    }
+    const playerName = cleanPlayerName(draft);
+    const p = progressRef.current;
+    updateProgress({
+      ...p,
+      playerName,
+      army: p.army.map((c) => (c.type === KING ? { ...c, name: playerName } : c)),
+    });
+    setCronicaName(null);
+    setNameError("");
+    setMessage(`A crônica agora te chama de ${playerName}. O reino inteiro vai aprender.`);
+  };
+
+  // O retrato pintado a partir da foto do jogador vira a imagem de perfil.
+  const applyPortrait = (key: string, url: string) => {
+    updateProgress({ ...progressRef.current, portraitKey: key, portraitUrl: url });
+  };
+  const clearPortrait = () => {
+    updateProgress({ ...progressRef.current, portraitKey: null, portraitUrl: null });
   };
 
   // ---------- Recompensas de nó (evento, tesouro, descanso) ----------
@@ -2323,6 +2366,8 @@ export function RpgMode() {
   // ---------- Peças de UI ----------
 
   const portraitOf = (c: Character, enemy: boolean) => {
+    // A carta do rei usa o retrato pintado do próprio jogador, se houver.
+    if (!enemy && c.type === KING && progress.portraitUrl) return progress.portraitUrl;
     if (enemy && c.name.startsWith("Miku")) return mikuQueenImg;
     if (enemy && c.name.includes("Rainha Carmesim")) return rainhaImg;
     if (
@@ -2569,7 +2614,7 @@ export function RpgMode() {
 
         {nodeDialogue(node.id).length > 0 && (
           <div className="node-conversation">
-            <p>{nodeDialogue(node.id)[0]?.text}</p>
+            <p>{named(nodeDialogue(node.id)[0]?.text ?? "", playerName)}</p>
             <button type="button" onClick={() => setBook("arrival")}>
               Ouvir a conversa ▸
             </button>
@@ -2959,7 +3004,7 @@ export function RpgMode() {
     return (
       <div className="flex flex-col gap-2 pb-16">
         <p className="px-0.5 text-sm leading-relaxed italic" style={{ color: "#e8d5ae" }}>
-          {greeting}{" "}
+          {named(greeting, playerName)}{" "}
           <span className="not-italic" style={{ color: DIM }}>— A Crônica</span>
         </p>
         <div className="flex items-baseline justify-between gap-3 px-0.5">
@@ -2967,7 +3012,7 @@ export function RpgMode() {
             <span className="font-fantasy font-bold" style={{ color: BONE }}>
               {nextChapter && nextBossNode
                 ? `Objetivo: ${nextChapter.bossName} · ${nextBossNode.title}`
-                : "Reino conquistado, Zack"}
+                : `Reino conquistado, ${playerName}`}
             </span>{" "}
             · cap. {Math.min(6, progress.completed.length + 1)}/6
             {progress.relics.length > 0
@@ -3032,6 +3077,7 @@ export function RpgMode() {
               checkModifier(skill, sagaViewOf(progress), progress.saga)
             }
             inspiration={progress.saga.inspiration}
+            playerName={playerName}
             onChoice={onDialogueChoice}
             remember={(keys) => {
               const p = progressRef.current;
@@ -3436,7 +3482,7 @@ export function RpgMode() {
             <button
               type="button"
               onClick={() => {
-                updateProgress({ ...DEFAULT_PROGRESS, map: { currentNode: "inicio", cleared: ["inicio"], claimed: [] } });
+                updateProgress({ ...DEFAULT_PROGRESS, playerName: progress.playerName, portraitKey: progress.portraitKey, portraitUrl: progress.portraitUrl, map: { currentNode: "inicio", cleared: ["inicio"], claimed: [] } });
                 setBattle(null);
                 setConfirmReset(false);
                 setPanelNodeId("inicio");
@@ -3502,18 +3548,76 @@ export function RpgMode() {
         <section aria-label="Quem você é neste reino">
           <div className="flex items-start gap-3">
             <img
-              src={retratoRei}
-              alt="Retrato de Zack, o Rei Andarilho"
+              src={progress.portraitUrl ?? retratoRei}
+              alt={`Retrato de ${playerName}, o Rei Andarilho`}
               className="h-24 w-20 shrink-0 rounded-lg object-cover object-top"
               style={{ border: `2px solid ${GOLD}` }}
             />
             <div className="min-w-0">
               <h3 className="font-fantasy text-2xl font-black" style={{ color: BONE }}>
-                Zack, {epithet}
+                {playerName}, {epithet}
               </h3>
               <p className="text-sm" style={{ color: GOLD }}>
                 Nível {level} · {tendency.title}
               </p>
+              {cronicaName === null ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCronicaName(playerName);
+                    setNameError("");
+                  }}
+                  className="mt-1 text-sm underline"
+                  style={{ color: DIM }}
+                >
+                  ✎ Trocar o nome na crônica
+                </button>
+              ) : (
+                <form
+                  className="mt-2 flex flex-wrap items-center gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    renamePlayer();
+                  }}
+                >
+                  <label htmlFor="cronica-name" className="sr-only">
+                    Teu nome na crônica
+                  </label>
+                  <input
+                    id="cronica-name"
+                    {...FIELDS.saveRpg.progress.playerName}
+                    value={cronicaName}
+                    onChange={(e) => setCronicaName(e.target.value)}
+                    autoComplete="off"
+                    autoFocus
+                    className="font-fantasy min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 font-bold"
+                    style={{ borderColor: GOLD, background: "#120b06", color: BONE }}
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg px-3 py-1.5 font-bold text-white"
+                    style={{ background: `linear-gradient(135deg, ${BLOOD}, #7f1d1d)` }}
+                  >
+                    Gravar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCronicaName(null);
+                      setNameError("");
+                    }}
+                    className="text-sm underline"
+                    style={{ color: DIM }}
+                  >
+                    Cancelar
+                  </button>
+                  {nameError && (
+                    <p role="alert" className="w-full text-sm" style={{ color: "#fda4af" }}>
+                      {nameError}
+                    </p>
+                  )}
+                </form>
+              )}
               <p className="mt-1 text-sm leading-relaxed" style={{ color: DIM }}>
                 {tendency.text}
               </p>
@@ -3530,10 +3634,17 @@ export function RpgMode() {
             </div>
           </div>
           <p className="mt-3 text-[15px] leading-relaxed italic" style={{ color: "#e8d5ae" }}>
-            {realmSays(view, saga)}{" "}
+            {named(realmSays(view, saga), playerName)}{" "}
             <span className="not-italic" style={{ color: DIM }}>— A Crônica</span>
           </p>
         </section>
+
+        <PortraitPanel
+          playerName={playerName}
+          portraitUrl={progress.portraitUrl}
+          onPortrait={applyPortrait}
+          onRemoved={clearPortrait}
+        />
 
         <section aria-label="Registro de batalhas">
           <h4 className="font-fantasy text-lg font-bold" style={{ color: BONE }}>
@@ -4342,7 +4453,7 @@ export function RpgMode() {
               : b.turn === 1
                 ? checkSq >= 0
                   ? "Xeque! Sua vez"
-                  : "Sua vez, Zack"
+                  : `Sua vez, ${playerName}`
                 : "Vez do inimigo";
 
     return (
@@ -4535,7 +4646,7 @@ export function RpgMode() {
               {node.enemyName ?? "Comandante inimigo"}
             </p>
             <p role="status" className="line-clamp-2 text-[15px] leading-snug" style={{ color: BONE }}>
-              {speech}
+              {named(speech, playerName)}
             </p>
             <p className="truncate text-xs font-semibold" style={{ color: GOLD }}>
               {b.bossEnraged ? "😈 FÚRIA DO BOSS · " : ""}
@@ -4808,7 +4919,7 @@ export function RpgMode() {
               <ol className="font-typewriter flex h-full flex-col gap-0.5 overflow-y-auto pr-1 text-[13px]" style={{ color: DIM }} aria-label="Crônica da batalha">
                 {[...b.log].reverse().map((line, i) => (
                   <li key={`${i}-${line}`} style={i === 0 ? { color: BONE } : undefined}>
-                    {line}
+                    {named(line, playerName)}
                   </li>
                 ))}
               </ol>
@@ -4828,7 +4939,7 @@ export function RpgMode() {
                 <p className="shrink-0 truncate text-xs" style={{ color: DIM }}>
                   {fallenNames.length > 0
                     ? `Caídos: ${fallenNames.join(", ")} (voltam ao acampamento no fim)`
-                    : "Ninguém caiu ainda. Que continue assim, Zack."}
+                    : `Ninguém caiu ainda. Que continue assim, ${playerName}.`}
                 </p>
               </div>
             )}
@@ -5036,7 +5147,7 @@ export function RpgMode() {
         : line?.who === "boss"
           ? story.chapter.bossName
           : line?.who === "zack"
-            ? "Zack"
+            ? playerName
             : "Crônica");
     const speakerImg =
       line?.who === "miku"
@@ -5094,7 +5205,7 @@ export function RpgMode() {
                 <p className="font-fantasy font-bold" style={{ color: line.who === "boss" ? "#fda4af" : GOLD }}>
                   {speakerName}
                 </p>
-                <p className="leading-relaxed" style={{ color: BONE }}>{line.text}</p>
+                <p className="leading-relaxed" style={{ color: BONE }}>{named(line.text, playerName)}</p>
               </div>
             </div>
           )}
@@ -5170,7 +5281,7 @@ export function RpgMode() {
                 Crônicas do Tabuleiro Sombrio
               </h3>
               <p className="text-sm italic" style={{ color: BONE }}>
-                Senta à mesa, Zack. A Rainha Sombria já acendeu as velas — e ela
+                Senta à mesa, {cleanPlayerName(starterName ?? playerName)}. A Rainha Sombria já acendeu as velas — e ela
                 está esperando no fim da estrada.
               </p>
             </div>
@@ -5184,6 +5295,43 @@ export function RpgMode() {
             no máximo 2 damas em campo.
           </p>
         </section>
+        <section
+          className="rounded-2xl border p-4"
+          style={{ borderColor: LINE, background: INK }}
+          aria-label="Teu nome na crônica"
+        >
+          <label
+            htmlFor="player-name"
+            className="font-fantasy text-lg font-bold"
+            style={{ color: BONE }}
+          >
+            Como a crônica deve te chamar?
+          </label>
+          <p className="mt-0.5 text-sm" style={{ color: DIM }}>
+            Escreve o teu nome, rei. É assim que a Miku, a narradora e o reino
+            inteiro vão te chamar — e dá pra trocar depois, na aba Crônica.
+          </p>
+          <input
+            id="player-name"
+            {...FIELDS.saveRpg.progress.playerName}
+            value={starterName ?? playerName}
+            onChange={(e) => setStarterName(e.target.value)}
+            autoComplete="off"
+            className="font-fantasy mt-2 w-full rounded-xl border px-3 py-2.5 text-lg font-bold"
+            style={{ borderColor: GOLD, background: "#120b06", color: BONE }}
+          />
+          {!(starterName ?? playerName).trim() && (
+            <p role="alert" className="mt-1.5 text-sm" style={{ color: "#fda4af" }}>
+              A crônica precisa de um nome — escreve o teu pra começar.
+            </p>
+          )}
+        </section>
+        <PortraitPanel
+          playerName={cleanPlayerName(starterName ?? playerName)}
+          portraitUrl={progress.portraitUrl}
+          onPortrait={applyPortrait}
+          onRemoved={clearPortrait}
+        />
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
           {STARTERS.map((s) => {
             const picked = starterPick.includes(s.key);
@@ -5229,7 +5377,7 @@ export function RpgMode() {
           </p>
           <button
             type="button"
-            disabled={starterPick.length !== 3 || cost > 10}
+            disabled={starterPick.length !== 3 || cost > 10 || !(starterName ?? playerName).trim()}
             onClick={confirmStarters}
             className="font-fantasy mt-2 w-full rounded-xl px-5 py-3 text-lg font-black text-white disabled:opacity-40"
             style={{ background: `linear-gradient(135deg, ${BLOOD}, #7f1d1d)` }}
@@ -5387,7 +5535,7 @@ export function RpgMode() {
               className="absolute top-12 right-4 left-4 z-40 mx-auto flex max-w-md items-center justify-between gap-2 rounded-xl border px-3 py-2 text-sm font-semibold shadow-2xl"
               style={{ borderColor: GOLD, background: "#33240f", color: BONE }}
             >
-              <span>{message || saveError}</span>
+              <span>{message ? named(message, playerName) : saveError}</span>
               <button
                 type="button"
                 aria-label="Fechar aviso"
@@ -5477,7 +5625,7 @@ export function RpgMode() {
               className="sticky top-2 z-30 mt-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-sm font-semibold shadow-2xl"
               style={{ borderColor: GOLD, background: "#33240f", color: BONE }}
             >
-              <span>{message}</span>
+              <span>{named(message, playerName)}</span>
               <button
                 type="button"
                 aria-label="Fechar aviso"

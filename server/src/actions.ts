@@ -84,6 +84,9 @@ const rpgSchema = z.object({
   items: z.record(z.string().max(40), z.number().int().min(0).max(99)),
   missions: z.array(z.string().max(40)).max(40),
   ascension: z.number().int().min(0).max(3),
+  playerName: z.string().trim().min(1).max(24),
+  portraitKey: z.string().max(200).nullable().default(null),
+  portraitUrl: z.string().max(500).nullable().default(null),
   saga: sagaSchema,
 });
 
@@ -103,6 +106,9 @@ const RPG_DEFAULT = {
   items: { vela: 1 } as Record<string, number>,
   missions: [] as string[],
   ascension: 0,
+  playerName: "Zack",
+  portraitKey: null,
+  portraitUrl: null,
   saga: SAGA_DEFAULT,
 };
 
@@ -113,6 +119,8 @@ const metaSchema = z.object({
     .default({}),
   missions: z.array(z.string().max(40)).max(40).default([]),
   ascension: z.number().int().min(0).max(3).default(0),
+  playerName: z.string().trim().min(1).max(24).default("Zack"),
+  portraitKey: z.string().max(200).nullable().default(null),
   saga: sagaSchema.default(SAGA_DEFAULT),
 });
 
@@ -123,7 +131,7 @@ function parseMeta(json: string): z.infer<typeof metaSchema> {
   } catch {
     // cai no meta vazio: sem relíquias/itens/missões ainda
   }
-  return { relics: [], items: {}, missions: [], ascension: 0, saga: SAGA_DEFAULT };
+  return { relics: [], items: {}, missions: [], ascension: 0, playerName: "Zack", portraitKey: null, saga: SAGA_DEFAULT };
 }
 
 function parseArmy(json: string): z.infer<typeof characterSchema>[] {
@@ -173,6 +181,7 @@ export const Actions = {
         .from(schema.rpgProgress)
         .where(eq(schema.rpgProgress.id, 1));
       if (!row) return { progress: RPG_DEFAULT };
+      const meta = parseMeta(row.metaJson);
       return {
         progress: {
           xp: row.xp,
@@ -192,7 +201,10 @@ export const Actions = {
           wins: row.wins,
           army: parseArmy(row.armyJson),
           map: parseMap(row.mapJson),
-          ...parseMeta(row.metaJson),
+          ...meta,
+          portraitUrl: meta.portraitKey
+            ? await ctx.blobs.getUrl(meta.portraitKey)
+            : null,
         },
       };
     },
@@ -224,6 +236,8 @@ export const Actions = {
           items: p.items,
           missions: p.missions,
           ascension: p.ascension,
+          playerName: p.playerName,
+          portraitKey: p.portraitKey,
           saga: p.saga,
         }),
         updatedAt: new Date(),
@@ -232,6 +246,161 @@ export const Actions = {
         .insert(schema.rpgProgress)
         .values(row)
         .onConflictDoUpdate({ target: schema.rpgProgress.id, set: row });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  createPortrait: defineAction({
+    description:
+      "Transforms the player's uploaded photo into a painted royal profile portrait following the game's king card guideline (golden crown, black-and-gold armor, purple cloak) and saves it as their profile image.",
+    request: z.object({
+      dataBase64: z.string().min(1).max(6_000_000),
+      mimeType: z.string().max(60),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      message: z.string(),
+      portraitKey: z.string().nullable(),
+      portraitUrl: z.string().nullable(),
+    }),
+    async handler(ctx, args) {
+      const fail = (message: string) => ({
+        ok: false,
+        message,
+        portraitKey: null,
+        portraitUrl: null,
+      });
+      if (args.mimeType !== "image/jpeg" && args.mimeType !== "image/png") {
+        return fail("Essa foto não chegou num formato que a mesa aceita. Tenta outra, rei.");
+      }
+      // 1) A crônica estuda o rosto: só traços visíveis, sem identificar ninguém.
+      let appearance = "";
+      try {
+        const seen = await ctx.inference.complete(
+          "A player uploaded this photo of themselves so the game can paint their portrait. " +
+            "Describe ONLY the visible physical appearance traits a portrait painter needs for a recognizable likeness: " +
+            "apparent age range, skin tone, hair color, length, style and texture, facial hair, eyebrows, " +
+            "eye shape and color if visible, face shape, nose and lips, glasses or head accessories, expression, " +
+            "and any distinctive visible marks. Do not identify the person and do not guess name, ethnicity, " +
+            "nationality, religion or health. If no clear human face is visible, set hasFace to false and " +
+            "appearance to an empty string. Write appearance as one compact English paragraph of visual traits only.",
+          {
+            schema: z.object({
+              hasFace: z.boolean(),
+              appearance: z.string().max(1200),
+            }),
+            images: [
+              {
+                dataBase64: args.dataBase64,
+                mimeType: args.mimeType as "image/jpeg" | "image/png",
+                filename: "foto-do-jogador",
+              },
+            ],
+            timeout_secs: 120,
+          },
+        );
+        if (!seen.hasFace || !seen.appearance.trim()) {
+          return fail(
+            "A Rainha olhou a foto e não achou um rosto claro nela. Manda uma foto de frente, com o rosto bem visível.",
+          );
+        }
+        appearance = seen.appearance.trim();
+      } catch {
+        return fail("A vela apagou enquanto a crônica estudava tua foto. Tenta de novo daqui a pouco.");
+      }
+      // 2) A pintura segue rigorosamente o guideline DO REI (a carta
+      // retrato-rei do jogo), não um guideline geral de viajante: coroa
+      // dourada com rubis, armadura negra e dourada, manto roxo, espada,
+      // fundo escuro esfumaçado com volutas carmesim. Nada de pose frontal
+      // chapada contra parede — isso lia como foto de preso/documento.
+      let painted;
+      try {
+        painted = await ctx.tool.generate_media(
+          `Regal dark fantasy oil painting, bust portrait of a noble king with this exact appearance: ${appearance}. ` +
+            "Painted strictly following the king card guideline of the game Chess of Baldurs, matching its royal portraits: " +
+            "an ornate golden crown with fleur-de-lis points and deep red ruby gems worn over their own visible hair, " +
+            "black ceremonial armor richly trimmed with engraved gold filigree and fleur-de-lis motifs, a high gold-embroidered collar, " +
+            "a deep purple velvet cloak fastened at the shoulder with a round golden lion brooch, " +
+            "and an ornate longsword with a golden hilt resting diagonally across the chest. " +
+            "Three-quarter pose with shoulders turned, chin slightly raised, dignified and commanding noble bearing, " +
+            "calm confident expression with the warmth of their natural expression preserved, gaze directed just past the viewer like a monarch surveying his realm. " +
+            "Background: dark smoky charcoal-black void with faint crimson smoke wisps and shadowy dark red roses, warm amber candlelight chiaroscuro sculpting the face from one side, " +
+            "visible painterly brushstrokes, film grain, heavy vignette. " +
+            "Face clearly visible and recognizable from the appearance description, crown fully inside the frame with space above it. " +
+            "Absolutely not a mugshot, not an ID photo, not a prisoner portrait: no flat frontal pose, no plain wall backdrop, no simple or plain clothing, no bare traveler's cloak, no table, no cabin interior. " +
+            "No text, no letters, no watermark, no logo, no modern objects, no photograph look.",
+          { orientation: "portrait" },
+        );
+      } catch {
+        return fail("O pincel quebrou no meio da pintura. Tenta de novo, rei — a mesa espera.");
+      }
+      // 3) Guarda o retrato como imagem de perfil (meta_json) e apaga o antigo.
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .select()
+        .from(schema.rpgProgress)
+        .where(eq(schema.rpgProgress.id, 1));
+      const meta = row ? parseMeta(row.metaJson) : parseMeta("{}");
+      const oldKey = meta.portraitKey;
+      const nextMeta = JSON.stringify({ ...meta, portraitKey: painted.blobKey });
+      if (row) {
+        await db
+          .update(schema.rpgProgress)
+          .set({ metaJson: nextMeta, updatedAt: new Date() })
+          .where(eq(schema.rpgProgress.id, 1));
+      } else {
+        await db.insert(schema.rpgProgress).values({
+          id: 1,
+          metaJson: nextMeta,
+          updatedAt: new Date(),
+        });
+      }
+      if (oldKey && oldKey !== painted.blobKey) {
+        try {
+          await ctx.blobs.delete(oldKey);
+        } catch {
+          // retrato antigo órfão não atrapalha ninguém
+        }
+      }
+      ctx.invalidateQueries();
+      return {
+        ok: true,
+        message: "Retrato pintado e pendurado na crônica — coroa, armadura e manto de rei. Agora o reino conhece teu rosto, majestade.",
+        portraitKey: painted.blobKey,
+        portraitUrl: painted.url,
+      };
+    },
+  }),
+
+  removePortrait: defineAction({
+    description:
+      "Removes the player's painted profile portrait, returning to the default wandering-king artwork.",
+    request: z.object({}),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const [row] = await db
+        .select()
+        .from(schema.rpgProgress)
+        .where(eq(schema.rpgProgress.id, 1));
+      if (row) {
+        const meta = parseMeta(row.metaJson);
+        if (meta.portraitKey) {
+          try {
+            await ctx.blobs.delete(meta.portraitKey);
+          } catch {
+            // já sumiu; segue o jogo
+          }
+        }
+        await db
+          .update(schema.rpgProgress)
+          .set({
+            metaJson: JSON.stringify({ ...meta, portraitKey: null }),
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.rpgProgress.id, 1));
+      }
       ctx.invalidateQueries();
       return { ok: true };
     },

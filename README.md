@@ -54,6 +54,7 @@ Um RPG dark de xadrez, à luz de velas:
 - **Tabuleiro 3D de madeira com peças esculpidas** (three.js) na formação e na batalha, com fallback 2D sem WebGL2 — e **mapa ilustrado das Terras Sombrias** com exploração de sublocais em 5 distritos (Acampamento, Entreposto do Corvo, Cinzavale, Bairro das Forjas e Corte Negra).
 - **Profundidade de roguelike**: 9 relíquias com draft 1-de-3 ao vencer elite/boss, 4 itens consumíveis, 11 Missões da Rainha Sombria, pactos da mesa pré-batalha, sinergia de poderes, aura do rei, combo de capturas, casas de terreno, reserva que entra no meio da batalha, fúria do boss, intenção do inimigo telegrafada, Ritual de Fusão, forja arriscada, serviços do mercador, modo Vela Negra pós-Miku e som do jogo.
 - **O jogo te reconhece como jogador** (a pitadinha de Baldur's Gate): uma **narradora em segunda pessoa** te saúda no mapa lembrando sua ausência, sua última derrota, sua sequência de vitórias e sua peça favorita. A aba **Crônica** é sua ficha de jogador — epíteto que evolui com os capítulos, tendência moldada pelas escolhas, registro da estrada, aprovação da Miku e dos NPCs e 17 feitos que concedem inspiração. Os diálogos falam no registro da época, com escolhas etiquetadas e **testes de perícia com d20 rolando na mesa**.
+- **O rei tem o seu nome e o seu rosto**: você escreve o próprio nome ("Como a crônica deve te chamar?") e ele vale em todo o reino — carta do rei, Crônica, narradora, diálogos e falas da Miku. E no painel **"Teu retrato na crônica"** você envia uma foto sua e o Muse a pinta em óleo sombrio seguindo rigorosamente o guideline do rei (coroa dourada com rubis, armadura negra e dourada, manto roxo, espada na diagonal), virando sua imagem de perfil e a carta do rei. **A foto original não fica guardada — só a pintura.**
 
 ## O que tem aqui
 
@@ -62,7 +63,8 @@ Um RPG dark de xadrez, à luz de velas:
 - `client/src/Atlas.tsx` / `client/src/CampaignMap.tsx` — mapa ilustrado das Terras Sombrias e exploração de sublocais
 - `client/src/ChessTable.tsx` / `client/src/tableScene.ts` / `client/src/chessModels.ts` — tabuleiro 3D de madeira (three.js)
 - `client/src/Storybook.tsx` / `client/src/StoryArt.tsx` / `client/src/chronicles.ts` — diálogos com escolhas e a quest "A oitava voz"
-- `client/src/saga.ts` — a Saga do Jogador (narradora, Crônica, aprovação, feitos, testes de d20)
+- `client/src/saga.ts` — a Saga do Jogador (narradora, Crônica, aprovação, feitos, testes de d20, nome do jogador)
+- `client/src/PortraitPanel.tsx` — "Teu retrato na crônica": upload de foto e pintura do retrato do rei
 - `client/src/chess.ts` — motor de xadrez (regras, busca alfa-beta, livro de aberturas)
 - `client/src/rpg-data.ts` — dados da campanha (personagens, lugares do mapa, preços, poderes)
 - `client/src/theme.css` — tema dark da cabana

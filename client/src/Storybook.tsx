@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { aftermath, clues, districts, endingOf, readKey, type Answer, type Place } from "./chronicles";
 import { nodeDialogue, type DialogueLine, type MapNode } from "./rpg-data";
-import { approvalNotes } from "./saga";
+import { approvalNotes, named } from "./saga";
 import { Backdrop, Portrait, Skyline } from "./StoryArt";
 
 interface Props {
@@ -21,6 +21,8 @@ interface Props {
     answer: Answer,
     outcome: { passed?: boolean; spentInspiration?: boolean },
   ) => void;
+  /** O nome que o jogador escreveu na crônica. */
+  playerName: string;
 }
 
 const pins = [
@@ -32,7 +34,7 @@ const pins = [
   [57, 19],
 ] as const;
 
-export function Storybook({ node, mode, flags, remember, portrait, close, onShop, checkMod, inspiration, onChoice }: Props) {
+export function Storybook({ node, mode, flags, remember, portrait, close, onShop, checkMod, inspiration, onChoice, playerName }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const district = mode === "district" ? districts[node.id] : undefined;
   const [place, choose] = useState<Place | undefined>(() =>
@@ -137,7 +139,7 @@ export function Storybook({ node, mode, flags, remember, portrait, close, onShop
     (line?.who === "miku"
       ? "Miku"
       : line?.who === "zack"
-        ? "Zack"
+        ? playerName
         : line?.who === "boss"
           ? (node.enemyName ?? "Guardião")
           : "A Crônica");
@@ -199,7 +201,7 @@ export function Storybook({ node, mode, flags, remember, portrait, close, onShop
             })}
           </div>
           <div className="town-menu">
-            <p>{district.description}</p>
+            <p>{named(district.description, playerName)}</p>
             {node.id === "cidade" && (
               <details className="quest">
                 <summary>A oitava voz · {ending ? "Concluída" : `${found}/3 pistas`}</summary>
@@ -250,7 +252,7 @@ export function Storybook({ node, mode, flags, remember, portrait, close, onShop
             <div aria-live="polite" aria-atomic="true">
               <h3>{speaker}</h3>
               <p className={line.who === "narrador" ? "narrator-line" : undefined}>
-                {line.text}
+                {named(line.text, playerName)}
               </p>
             </div>
             {notes.length > 0 && response && (
@@ -272,7 +274,7 @@ export function Storybook({ node, mode, flags, remember, portrait, close, onShop
                     onClick={() => pick(a)}
                   >
                     {a.tag && <span className="choice-tag">[{a.tag}]</span>}{" "}
-                    {a.label}
+                    {named(a.label, playerName)}
                     {a.check && (
                       <small className="choice-check">
                         Teste de {a.check.skill} · CD {a.check.dc} · teu bônus{" "}
