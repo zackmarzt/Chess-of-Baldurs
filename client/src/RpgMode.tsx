@@ -9,13 +9,16 @@ import {
 } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { OneScreen } from "@hatch/space-sdk/client";
+import { ChessTable } from "./ChessTable";
 import { api } from "./api";
 import mikuQueenImg from "./assets/miku-rainha-sombria.webp";
 import mesaImg from "./assets/mesa-cabana.webp";
 import arenaImg from "./assets/campo-batalha.webp";
 import guardiaoImg from "./assets/guardiao-violeta.webp";
 import rainhaImg from "./assets/rainha-carmesim.webp";
-import mapaImg from "./assets/mapa-sombrio.webp";
+import { Storybook } from "./Storybook";
+import { districts } from "./chronicles";
+import { CampaignMap } from "./CampaignMap";
 import mercadorImg from "./assets/mercador.webp";
 import retratoPeao from "./assets/retrato-peao.webp";
 import retratoCavalo from "./assets/retrato-cavalo.webp";
@@ -420,15 +423,12 @@ export function RpgMode() {
   const [message, setMessage] = useState("");
   const [confirmFlee, setConfirmFlee] = useState(false);
   const [battleTab, setBattleTab] = useState<"skills" | "cronica" | "ficha">("skills");
-  const [dialogue, setDialogue] = useState<{ nodeId: string; step: number }>({
-    nodeId: "",
-    step: 0,
-  });
+  const [book, setBook] = useState<"district" | "arrival" | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [sellConfirmId, setSellConfirmId] = useState<string | null>(null);
   const [armyFilter, setArmyFilter] = useState<string | null>(null);
   const [tilt, setTilt] = useState(() => {
-    const saved = Number(localStorage.getItem("xadrez-rpg-camera"));
+    const saved = Number(localStorage.getItem("xadrez-rpg-camera") ?? 20);
     return [0, 20, 38].includes(saved) ? saved : 20;
   });
   const [saveError, setSaveError] = useState("");
@@ -1754,83 +1754,19 @@ export function RpgMode() {
           {node.description}
         </p>
 
-        {(() => {
-          const lines = nodeDialogue(node.id);
-          if (lines.length === 0) return null;
-          const step =
-            dialogue.nodeId === node.id
-              ? Math.min(dialogue.step, lines.length - 1)
-              : 0;
-          const line = lines[step];
-          if (!line) return null;
-          const speaker =
-            line.name ??
-            (line.who === "miku"
-              ? "Miku"
-              : line.who === "zack"
-                ? "Zack"
-                : line.who === "boss"
-                  ? (node.enemyName ?? "Boss")
-                  : "Crônica");
-          return (
-            <div className="mt-3" aria-label={`Conversa em ${node.title}`}>
-              <div className="flex min-h-[64px] items-start gap-3">
-                <img
-                  src={dialogueImg(line, node)}
-                  alt=""
-                  className="h-14 w-12 shrink-0 rounded-lg object-cover object-top"
-                  style={{
-                    border: `2px solid ${line.who === "boss" ? BLOOD : GOLD}`,
-                  }}
-                />
-                <div className="min-w-0">
-                  <p
-                    className="font-fantasy text-sm font-bold"
-                    style={{ color: line.who === "boss" ? "#fda4af" : GOLD }}
-                  >
-                    {speaker}
-                  </p>
-                  <p className="text-sm leading-relaxed" style={{ color: BONE }}>
-                    {line.text}
-                  </p>
-                </div>
-              </div>
-              <div className="mt-2 flex items-center justify-between gap-2">
-                <span aria-hidden="true" className="flex gap-1">
-                  {lines.map((_, i) => (
-                    <span
-                      key={i}
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{ background: i <= step ? GOLD : LINE }}
-                    />
-                  ))}
-                </span>
-                {step < lines.length - 1 ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDialogue({ nodeId: node.id, step: step + 1 })
-                    }
-                    className="rounded-lg border px-3 py-1.5 text-sm font-bold"
-                    style={{ borderColor: GOLD, color: GOLD }}
-                  >
-                    Continuar conversa ▸
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setDialogue({ nodeId: node.id, step: 0 })}
-                    className="rounded-lg border px-3 py-1.5 text-sm font-semibold"
-                    style={{ borderColor: LINE, color: DIM }}
-                  >
-                    ↺ Ouvir de novo
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })()}
-
+        {nodeDialogue(node.id).length > 0 && (
+          <div className="node-conversation">
+            <p>{nodeDialogue(node.id)[0]?.text}</p>
+            <button type="button" onClick={() => setBook("arrival")}>
+              Ouvir a conversa ▸
+            </button>
+            {panelIsCurrent && districts[node.id] && (
+              <button type="button" onClick={() => setBook("district")}>
+                Explorar {districts[node.id]?.title}
+              </button>
+            )}
+          </div>
+        )}
         {enemies.length > 0 && (
           <div className="mt-3">
             <p className="text-sm font-semibold" style={{ color: BONE }}>
@@ -2105,6 +2041,12 @@ export function RpgMode() {
           ⚔ {inProgress ? "Continuar batalha" : panelCleared ? "Lutar de novo" : "Lutar"}
         </button>
       );
+    } else if (districts[node.id]) {
+      cta = (
+        <button type="button" className="gilded shrink-0" onClick={() => setBook("district")}>
+          {node.id === "cidade" ? "Entrar na cidade" : "Explorar"}
+        </button>
+      );
     } else if (node.kind === "loja") {
       cta = (
         <button
@@ -2175,17 +2117,6 @@ export function RpgMode() {
   };
 
   const renderMap = () => {
-    const tokenNode = travelTo ? nodeById(travelTo) : currentNode;
-    const edges: Array<[MapNode, MapNode]> = [];
-    const seen = new Set<string>();
-    for (const node of NODES) {
-      for (const nb of node.neighbors) {
-        const key = [node.id, nb].sort().join("-");
-        if (seen.has(key)) continue;
-        seen.add(key);
-        edges.push([node, nodeById(nb)]);
-      }
-    }
     const nextChapter = CHAPTERS.find(
       (c) => !progress.completed.includes(c.id),
     );
@@ -2230,161 +2161,37 @@ export function RpgMode() {
             </div>
           </div>
         </section>
-        <div
-          ref={mapScrollRef}
-          className="overflow-auto rounded-2xl border"
-          style={{ borderColor: LINE, maxHeight: "56svh", background: INK }}
-          aria-label="Mapa das terras sombrias — clique num nó vizinho pra viajar"
-        >
-          <div
-            className="relative"
-            style={{ width: "min(1150px, 270%)", aspectRatio: "3 / 2" }}
-          >
-            <img
-              src={mapaImg}
-              alt="Mapa sombrio: floresta morta, pântano, ruínas, castelo carmesim e castelo negro nas montanhas"
-              className="absolute inset-0 h-full w-full object-cover"
-              draggable={false}
-            />
-            <div className="absolute inset-0" style={{ background: "rgba(8,20,13,0.26)" }} />
-            <svg
-              className="absolute inset-0 h-full w-full"
-              viewBox="0 0 100 66.667"
-              preserveAspectRatio="none"
-              aria-hidden="true"
-            >
-              {edges.map(([a, b]) => {
-                const open = nodeUnlocked(a) && nodeUnlocked(b);
-                const traveled =
-                  progress.map.cleared.includes(a.id) &&
-                  progress.map.cleared.includes(b.id);
-                const fromHere =
-                  a.id === currentNode.id || b.id === currentNode.id;
-                return (
-                  <g key={`${a.id}-${b.id}`}>
-                    <line
-                      x1={a.x}
-                      y1={(a.y * 66.667) / 100}
-                      x2={b.x}
-                      y2={(b.y * 66.667) / 100}
-                      stroke="rgba(7,5,3,0.65)"
-                      strokeWidth={1.15}
-                      strokeLinecap="round"
-                    />
-                    <line
-                      x1={a.x}
-                      y1={(a.y * 66.667) / 100}
-                      x2={b.x}
-                      y2={(b.y * 66.667) / 100}
-                      stroke={traveled ? "#e8c766" : open ? GLOW : "#4a3b28"}
-                      strokeWidth={fromHere && open ? 0.8 : traveled ? 0.62 : 0.45}
-                      strokeDasharray={traveled ? undefined : "1.6 1.1"}
-                      strokeLinecap="round"
-                      opacity={open ? 0.95 : 0.5}
-                    />
-                  </g>
-                );
-              })}
-            </svg>
-            {[
-              { label: "Floresta Morta", x: 17, y: 88 },
-              { label: "Pântano Violeta", x: 90, y: 59 },
-              { label: "Ruínas de Cinzavale", x: 20, y: 34 },
-              { label: "Castelo Carmesim", x: 86, y: 31 },
-              { label: "Montanhas de Vidro Negro", x: 22, y: 9 },
-            ].map((region) => (
-              <span
-                key={region.label}
-                aria-hidden="true"
-                className="font-fantasy pointer-events-none absolute z-[5] -translate-x-1/2 text-center text-[13px] font-black tracking-[0.18em] whitespace-nowrap uppercase"
-                style={{
-                  left: `${region.x}%`,
-                  top: `${region.y}%`,
-                  color: "rgba(236,226,207,0.82)",
-                  textShadow: "0 2px 10px rgba(0,0,0,0.95), 0 0 22px rgba(0,0,0,0.8)",
-                }}
-              >
-                {region.label}
-              </span>
-            ))}
-            {NODES.map((node) => {
-              const unlocked = nodeUnlocked(node);
-              const cleared = progress.map.cleared.includes(node.id);
-              const isCurrent = node.id === currentNode.id;
-              const reachable = currentNode.neighbors.includes(node.id) && unlocked && !travelTo;
-              return (
-                <button
-                  key={node.id}
-                  type="button"
-                  onClick={() => onNodeClick(node)}
-                  aria-label={`${node.title}${cleared ? ", concluído" : ""}${unlocked ? "" : ", bloqueado"}${isCurrent ? ", você está aqui" : reachable ? ", viajar até aqui" : ""}`}
-                  className="absolute z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
-                  style={{ left: `${node.x}%`, top: `${node.y}%`, minHeight: 0 }}
-                >
-                  <span
-                    className={`flex h-10 w-10 items-center justify-center rounded-full text-lg shadow-lg ${reachable ? "node-reachable" : ""}`}
-                    style={{
-                      background: isCurrent
-                        ? GOLD
-                        : node.kind === "boss"
-                          ? BLOOD
-                          : cleared
-                            ? "#2e4a2e"
-                            : PANEL,
-                      color: isCurrent ? "#1a1206" : BONE,
-                      border: `2px solid ${reachable ? GLOW : isCurrent ? BONE : LINE}`,
-                      opacity: unlocked ? 1 : 0.45,
-                      boxShadow: reachable ? `0 0 14px ${GLOW}` : undefined,
-                    }}
-                  >
-                    {cleared && !isCurrent ? "✓" : unlocked ? NODE_ICON[node.kind] : "🔒"}
-                  </span>
-                  <span
-                    className="mt-0.5 rounded px-1.5 py-px text-[10px] leading-tight font-bold whitespace-nowrap"
-                    style={{ background: "rgba(7,5,3,0.78)", color: BONE }}
-                  >
-                    {node.title}
-                  </span>
-                </button>
-              );
-            })}
-            {/* Token do Zack viajando pelo mapa */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute z-20 -translate-x-1/2"
-              style={{
-                left: `${tokenNode.x}%`,
-                top: `calc(${tokenNode.y}% - 44px)`,
-                transition: "left 0.75s ease-in-out, top 0.75s ease-in-out",
-              }}
-            >
-              <img
-                src={retratoRei}
-                alt=""
-                className="h-11 w-11 rounded-full object-cover object-top shadow-xl"
-                style={{ border: `3px solid ${GOLD}` }}
-              />
-            </div>
-          </div>
-        </div>
-        <div
-          className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
-          style={{ color: DIM }}
-          aria-label="Legenda do mapa"
-        >
-          <span>⚔ batalha</span>
-          <span>☠ elite</span>
-          <span>♚ boss</span>
-          <span>🪙 loja</span>
-          <span>✦ evento</span>
-          <span>💎 tesouro</span>
-          <span>🔥 descanso</span>
-          <span>✓ concluído</span>
-          <span>🔒 bloqueado</span>
-          <span style={{ color: GLOW }}>anel verde pulsante = dá pra viajar pra lá</span>
-        </div>
+        <CampaignMap
+          scrollRef={mapScrollRef}
+          current={currentNode}
+          travelTo={travelTo}
+          cleared={progress.map.cleared}
+          unlocked={nodeUnlocked}
+          visit={onNodeClick}
+          center={() => scrollMapTo(travelTo ? nodeById(travelTo) : currentNode)}
+        />
         {renderStickyNodeAction()}
         {renderNodePanel()}
+        {book && (
+          <Storybook
+            node={panelNode}
+            mode={book}
+            flags={progress.map.claimed}
+            portrait={dialogueImg}
+            close={() => setBook(null)}
+            onShop={() => {
+              setBook(null);
+              setView("shop");
+            }}
+            remember={(keys) => {
+              const p = progressRef.current;
+              const claimed = [...new Set([...p.map.claimed, ...keys])];
+              if (claimed.length !== p.map.claimed.length) {
+                updateProgress({ ...p, map: { ...p.map, claimed } });
+              }
+            }}
+          />
+        )}
       </div>
     );
   };
@@ -2804,7 +2611,7 @@ export function RpgMode() {
     enemy: boolean,
     opts: { small?: boolean } = {},
   ) => (
-    <span className="relative flex items-center justify-center" aria-hidden="true">
+    <span className="table-token relative flex items-center justify-center" aria-hidden="true">
       <img
         src={portraitOf(c, enemy)}
         alt=""
@@ -2816,7 +2623,6 @@ export function RpgMode() {
           aspectRatio: "1",
           border: `2px solid ${enemy ? BLOOD : GOLD}`,
           filter: enemy ? "sepia(0.45) hue-rotate(-18deg) brightness(0.92)" : undefined,
-          transform: tilt > 0 ? `rotateX(${-tilt * 0.55}deg)` : undefined,
         }}
       />
       <span
@@ -2832,7 +2638,7 @@ export function RpgMode() {
       </span>
       {c.level > 1 && (
         <span
-          className="absolute -top-0.5 -left-0.5 rounded-full px-1 text-[9px] font-black"
+          className="piece-level absolute -top-0.5 -left-0.5 rounded-full px-1 text-[9px] font-black"
           style={{ background: "rgba(7,5,3,0.85)", color: BONE }}
         >
           {c.level}
@@ -2840,38 +2646,6 @@ export function RpgMode() {
       )}
     </span>
   );
-
-  const boardShell = (children: ReactNode, label: string, fixed = false) => {
-    // A perspectiva amplia a borda de baixo do tabuleiro inclinado; sem
-    // compensar, ela vaza do contêiner e é cortada — o tabuleiro "foge"
-    // e desalinha. Perspectiva proporcional à largura (240cqw do wrapper,
-    // que é o container) + escala exata fazem a borda mais larga caber
-    // justo e centrada em qualquer câmera e qualquer tela.
-    const sin = Math.sin((tilt * Math.PI) / 180);
-    const fit = tilt > 0 ? (2.4 / (2.4 + 0.5 * sin)) * 0.99 : 1;
-    return (
-      <div
-        className={fixed ? "battle-board-wrap relative" : "board-wrap relative mx-auto"}
-        style={{ containerType: "inline-size" }}
-      >
-        <div style={{ perspective: "240cqw" }}>
-          <div
-            className={`${fixed ? "battle-board" : "board-size"} grid grid-cols-8 grid-rows-8 overflow-hidden rounded-lg`}
-            role="grid"
-            aria-label={label}
-            style={{
-              transform: tilt > 0 ? `rotateX(${tilt}deg) scale(${fit})` : undefined,
-              transformStyle: "preserve-3d",
-              boxShadow: "0 24px 60px rgba(0,0,0,0.75)",
-              outline: `4px solid #2a1c0d`,
-            }}
-          >
-            {children}
-          </div>
-        </div>
-      </div>
-    );
-  };
 
   const squareBg = (row: number, file: number, highlight: string | null) => {
     if (highlight) return highlight;
@@ -2889,6 +2663,11 @@ export function RpgMode() {
       const sq = enemySquares[i];
       if (sq !== undefined) enemyAt.set(sq, c);
     });
+    const ownAt = new Map<number, Character>();
+    for (const [sq, id] of Object.entries(deploy.placed)) {
+      const c = progress.army.find((a) => a.id === id);
+      if (c) ownAt.set(Number(sq), c);
+    }
     const placedIds = new Set(Object.values(deploy.placed));
     const bench = progress.army.filter((c) => !placedIds.has(c.id));
     const ready =
@@ -2962,13 +2741,22 @@ export function RpgMode() {
           }}
         >
           <div className="candle-flicker absolute inset-0" aria-hidden="true" />
-          {boardShell(
-            Array.from({ length: 64 }, (_, sq) => {
+          <ChessTable
+            tilt={tilt}
+            label="Tabuleiro de formação do exército"
+            figures={[
+              ...Array.from(enemyAt, ([sq, c]) => ({ id: c.id, sq, piece: -c.type, raised: false })),
+              ...Array.from(ownAt, ([sq, c]) => ({
+                id: c.id, sq, piece: c.type, raised: c.id === deployPick,
+              })),
+            ]}
+          >
+            {Array.from({ length: 64 }, (_, sq) => {
               const row = sq >> 3;
               const file = sq & 7;
               const enemy = enemyAt.get(sq);
-              const ownId = deploy.placed[sq];
-              const own = ownId ? progress.army.find((c) => c.id === ownId) : undefined;
+              const own = ownAt.get(sq);
+              const ownId = own?.id;
               const isDeployZone = sq >= 48;
               const highlight =
                 deployPick && ownId === deployPick
@@ -2986,6 +2774,7 @@ export function RpgMode() {
                   aria-label={`${squareName(sq)}${enemy ? `, inimigo ${enemy.name}` : ""}${own ? `, seu ${own.name}` : ""}${isDeployZone ? ", zona de formação" : ""}`}
                   onClick={() => isDeployZone && onDeploySquare(sq)}
                   className="relative flex items-center justify-center"
+                  data-highlight={highlight ? ownId === deployPick ? "selected" : "zone" : undefined}
                   style={{ background: squareBg(row, file, highlight), minHeight: 0 }}
                 >
                   {file === 0 && (
@@ -2997,9 +2786,8 @@ export function RpgMode() {
                   {own && tokenView(own, false)}
                 </button>
               );
-            }),
-            "Tabuleiro de formação do exército",
-          )}
+            })}
+          </ChessTable>
           <p className="mt-1.5 px-2 text-center text-xs" style={{ color: DIM }}>
             Toca numa peça em campo pra pegar ela · toca de novo pra tirar · acampamento abaixo
             pra trocar quem entra.
@@ -3224,7 +3012,7 @@ export function RpgMode() {
                 : "Vez do inimigo";
 
     return (
-      <div className="relative flex h-full min-h-0 flex-col">
+      <div className="duel relative flex h-full min-h-0 flex-col">
         {/* Topo fixo */}
         <div className="flex h-9 shrink-0 items-center justify-between gap-2">
           <p className="font-fantasy min-w-0 truncate font-bold" style={{ color: BONE }}>
@@ -3257,7 +3045,7 @@ export function RpgMode() {
 
         {/* Tabuleiro: ocupa o espaço que sobra, sempre no mesmo lugar */}
         <div
-          className="battle-board-zone relative flex min-h-0 flex-1 items-start justify-center overflow-hidden rounded-xl p-2"
+          className="battle-board-zone relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl p-2"
           style={{
             backgroundImage: `linear-gradient(rgba(7,5,3,0.58), rgba(7,5,3,0.88)), url(${mesaImg})`,
             backgroundSize: "cover",
@@ -3265,8 +3053,17 @@ export function RpgMode() {
           }}
         >
           <div className="candle-flicker absolute inset-0" aria-hidden="true" />
-          {boardShell(
-            Array.from({ length: 64 }, (_, sq) => {
+          <div className="taper left-taper" aria-hidden="true" />
+          <div className="taper right-taper" aria-hidden="true" />
+          <ChessTable
+            fixed
+            tilt={tilt}
+            label="Tabuleiro de batalha"
+            figures={b.board.flatMap((piece, sq) =>
+              piece ? [{ id: b.ids[sq] ?? String(sq), sq, piece, raised: selected === sq }] : [],
+            )}
+          >
+            {Array.from({ length: 64 }, (_, sq) => {
               const row = sq >> 3;
               const file = sq & 7;
               const piece = b.board[sq] ?? 0;
@@ -3295,6 +3092,8 @@ export function RpgMode() {
                   aria-label={`${squareName(sq)}${character ? `, ${character.name}, ${CLASS_NAME[Math.abs(piece)]} ${piece > 0 ? "seu" : "inimigo"}` : ""}${dest ? ", lance possível" : ""}`}
                   onClick={() => onBattleSquare(sq)}
                   className="relative flex items-center justify-center"
+                  data-destination={dest ? "" : undefined}
+                  data-highlight={checkSq === sq ? "check" : selected === sq ? "selected" : isHint ? "hint" : isLast ? "last" : undefined}
                   style={{ background: squareBg(row, file, highlight), minHeight: 0 }}
                 >
                   {file === 0 && (
@@ -3326,10 +3125,8 @@ export function RpgMode() {
                   )}
                 </button>
               );
-            }),
-            "Tabuleiro de batalha",
-            true,
-          )}
+            })}
+          </ChessTable>
 
           {/* Promoção por cima do tabuleiro (não empurra nada) */}
           {promoMoves && (
@@ -3374,7 +3171,7 @@ export function RpgMode() {
         </div>
 
         {/* Fala do comandante: altura travada */}
-        <div className="mt-1.5 flex h-[104px] shrink-0 items-center gap-2.5 px-0.5">
+        <div className="battle-voice mt-1.5 flex h-[104px] shrink-0 items-center gap-2.5 px-0.5">
           <img
             src={commanderImg}
             alt=""
@@ -3394,7 +3191,7 @@ export function RpgMode() {
           </div>
           {!targeting && (
             <div
-              className="flex shrink-0 flex-col items-end gap-1.5"
+              className="roster flex shrink-0 flex-col items-end gap-1.5"
               aria-label={`Exércitos em campo: ${aliveOwn} seus, ${aliveEnemy} inimigos`}
             >
               <div className="flex max-w-[118px] flex-wrap justify-end gap-1">
@@ -3460,7 +3257,7 @@ export function RpgMode() {
 
         {/* Painel inferior fixo: skills, crônica e ficha no mesmo lugar */}
         <section
-          className="mt-1.5 flex h-[196px] shrink-0 flex-col"
+          className="battle-tools mt-1.5 flex h-[196px] shrink-0 flex-col"
           aria-label="Painel da batalha"
         >
           <div className="flex h-9 shrink-0 items-center justify-between gap-2">
