@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo-cb.svg" alt="Chess of Baldurs — logo CB com rei branco e rei preto" width="220"></p>
+
 # Chess of Baldurs
 
 Um **RPG dark de xadrez** para o **Muse**, quase um Baldur's Gate do tabuleiro, com visual de cabana à luz de velas estilo Inscryption. Cada peça é um personagem com poder próprio, você viaja por um mapa sombrio recrutando e comprando peças — e no final, do outro lado da mesa, te espera a **Miku, a Rainha Sombria**.
